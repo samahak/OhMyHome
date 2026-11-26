@@ -14,6 +14,7 @@ export const SHAPES = {
   microwave_cabinet: { label: '전자레인지 장' },
   curtain: { label: '커튼' },
   curtain_rod: { label: '커튼 봉', dims: { w: '봉 길이 (벽 사이)', d: '깊이 (브래킷)' } },
+  middle_door: { label: '중문', dims: { w: '폭 (문틀 바깥)', d: '문틀 깊이' } },
   drawer: { label: '서랍장' },
   vanity: { label: '화장대' },
   shelf: { label: '책장' },
@@ -165,6 +166,45 @@ export const rodDrape = (f) => (ROD_DRAPES[f.drape] ? f.drape : 'open');
 /** 봉을 맞출 벽 사이 길이 범위(mm) — 이보다 짧거나 길면 맞추지 않고 그대로 둔다 */
 export const ROD_SPAN = { min: 300, max: 6000 };
 
+/**
+ * 중문(middle_door) — 현관과 집 안 사이에 세우는 유리 미닫이 문. 가구 항목에는 f.mstyle(키, 없으면 'one' = 원슬라이딩)로 남는다.
+ *   one: 원슬라이딩 — 큰 유리 한 짝이 벽을 따라 옆으로 밀린다 · two: 2연동 — 두 짝이 레일 둘에서 함께 움직인다 · three: 3연동 — 세 짝, 레일 셋
+ * 방식을 바꾸면 문틀 깊이를 d로 맞춘다(레일 수만큼 깊어진다). 색상은 문틀(알루미늄) 색, 유리는 늘 투명.
+ * 문짝은 닫힌 자리로 그린다(middleDoorPanels). 앞에서 볼 때 왼쪽(-x)으로 열리고, f.mirror면 좌우를 뒤집어 오른쪽으로 열린다.
+ * 둘러보기 길은 막지 않는다(열고 지나간다 — walkGrid).
+ */
+export const MIDDLE_DOOR_STYLES = {
+  one: { label: '원슬라이딩 (한 짝)', panels: 1, d: 100 },
+  two: { label: '2연동 (두 짝)', panels: 2, d: 140 },
+  three: { label: '3연동 (세 짝)', panels: 3, d: 180 },
+};
+export const middleDoorStyle = (f) => (MIDDLE_DOOR_STYLES[f?.mstyle] ? f.mstyle : 'one');
+/** 중문 치수(mm): 문짝 두께 · 이웃 짝과 겹치는 폭 · 양옆 문틀 폭 · 위 문틀(레일 박스) 높이 */
+export const MIDDLE_LEAF = { t: 36, lap: 50, jamb: 40, head: 60 };
+/**
+ * 중문 문짝 자리(가구 로컬 mm, 가운데 원점): [{ x0, x1, y, lead }] — 열리는 쪽 끝 짝부터. y는 그 짝 레일의 깊이 방향 가운데.
+ * 레일은 깊이를 짝 수 + 1로 나눈 자리이고, 이웃 짝은 lap만큼 겹친다. lead는 손잡이를 잡고 미는 맨 끝 짝(열리는 쪽 반대 끝),
+ * open은 열리는 쪽(-1 왼쪽 · 1 오른쪽, 앞에서 볼 때). f.mirror면 x를 뒤집는다(레일 순서는 그대로).
+ * shift는 다 열었을 때 그 짝이 x로 밀리는 길이 — 원슬라이딩은 문짝 폭만큼(옆 벽 앞으로), 연동은 열리는 쪽 끝 짝 위로 모두 겹쳐 모인다.
+ * 둘러보기가 다가가면 이만큼 밀어 연다(tour.updateMiddleDoors).
+ */
+export function middleDoorPanels(f) {
+  const n = MIDDLE_DOOR_STYLES[middleDoorStyle(f)].panels;
+  const inner = Math.max(100, f.w - 2 * MIDDLE_LEAF.jamb), lap = n > 1 ? MIDDLE_LEAF.lap : 0;
+  const pw = (inner + (n - 1) * lap) / n;
+  return Array.from({ length: n }, (_, i) => {
+    const x0 = -inner / 2 + i * (pw - lap), y = -f.d / 2 + (f.d * (i + 1)) / (n + 1), lead = i === n - 1;
+    const open = f.mirror ? 1 : -1, shift = open * (n === 1 ? pw : i * (pw - lap));
+    return f.mirror ? { x0: -x0 - pw, x1: -x0, y, lead, open, shift } : { x0, x1: x0 + pw, y, lead, open, shift };
+  });
+}
+
+/**
+ * 무헤드 침대(bed + f.noHead): 머리판 없이 프레임 + 매트리스만. 켜면 높이를 매트리스 윗면(h)으로 맞추고, 깊이(세로 길이)는 사용자가 정한 값
+ * 그대로 둔다 — 3D는 머리판 자리까지 매트리스를 늘린다(main.applyNoHead). head는 머리판 있는 침대의 3D 머리판 두께.
+ */
+export const BED_NOHEAD = { h: 480, head: 70 };
+
 /** 의자 등받이 없음(f.stool, 엉덩이만 앉는 스툴)을 켜고 끌 때 맞추는 크기(mm) — 높이가 곧 앉는 면 높이다 */
 export const STOOL = { w: 400, d: 400, h: 460 };
 
@@ -194,6 +234,8 @@ export const CATALOG = [
   { type: 'curtain', name: '커튼', icon: '🪟', w: 2400, d: 150, h: 2300, color: '#c9b9a3' },
   // 커튼 봉: 벽과 벽 사이에 거는 봉(드레스룸·다용도실 입구 가림막 등). 가로 = 벽 사이 길이(store.settleRods가 맞춘다), 높이 = 봉 높이. 색은 커튼 천 색
   { type: 'curtain_rod', name: '커튼 봉', icon: '🪝', w: 1500, d: 80, h: 2250, color: '#d9cfc0' },
+  // 중문: 현관과 집 안 사이 문틀째 세우는 유리 미닫이. 기본은 원슬라이딩, 속성에서 2연동·3연동으로 바꾼다(MIDDLE_DOOR_STYLES). 높이는 천장까지
+  { type: 'middle_door', name: '중문', icon: '🚪', w: 1200, d: MIDDLE_DOOR_STYLES.one.d, h: 2300, color: '#3b3f45' },
   { type: 'bed', name: '싱글 침대', icon: '🛏️', w: 1000, d: 2050, h: 900, color: '#b89a7a' },
   { type: 'bed', name: '슈퍼싱글 침대', icon: '🛏️', w: 1150, d: 2050, h: 900, color: '#b89a7a' },
   { type: 'bed', name: '퀸 침대', icon: '🛏️', w: 1550, d: 2100, h: 1000, color: '#9c7b5b' },

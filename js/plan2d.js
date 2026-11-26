@@ -5,7 +5,7 @@ import {
   selectFurniture, selectedFurnitureIds, isFurnitureSelected, toggleFurnitureSelection, beginFurnitureDrag, dragFurnitureTo, furnitureLocked,
 } from './store.js';
 import * as G from './geometry.js';
-import { windowDefaults } from './catalog.js';
+import { windowDefaults, middleDoorPanels, MIDDLE_LEAF } from './catalog.js';
 import { doorGeometry, slidingPanels, doorStyle, isHinged, swingLeaves, moveDoorAlong, SLIDE } from './doors.js';
 
 export const ROOM_COLORS = ['#f6c48b', '#9fd3c7', '#b5c7f2', '#f2a9b5', '#c9e29b', '#d7b8f0', '#f5dd8b'];
@@ -818,7 +818,9 @@ export class PlanEditor {
     // 식물의 색상은 화분 색이라 2D는 잎 색으로 칠한다
     // 비활성화한 가구: 아주 연한 색 + 점선 테두리(앞면 선도 점선)
     const off = !!f.disabled;
-    c.fillStyle = bad ? 'rgba(229,72,64,.45)' : hexA(f.type === 'plant' ? '#7fb27a' : f.color || '#cccccc', off ? 0.18 : f.elev > 0 ? 0.55 : 0.85);
+    // 중문의 색상은 문틀 색이라 바닥은 유리처럼 연하게 칠하고 문짝을 따로 그린다
+    const fill = f.type === 'plant' ? '#7fb27a' : f.type === 'middle_door' ? '#cfe3ee' : f.color || '#cccccc';
+    c.fillStyle = bad ? 'rgba(229,72,64,.45)' : hexA(fill, off ? 0.18 : f.elev > 0 ? 0.55 : 0.85);
     c.fill(shape);
     if (f.builtin) this.hatch(shape, G.furnitureCorners(f), off ? 'rgba(40,52,66,.18)' : 'rgba(40,52,66,.38)');
     c.lineWidth = selected ? 2.5 : 1.2;
@@ -826,8 +828,9 @@ export class PlanEditor {
     c.setLineDash(off ? [6, 4] : f.elev > 0 ? [5, 3] : []);
     c.stroke(shape);
     c.setLineDash([]);
-    // 앞면 표시 (로컬 +y 변, ㄱ자는 안쪽으로 꺾인 두 변). 식물은 앞뒤가 없다
-    if (f.type !== 'plant') {
+    if (f.type === 'middle_door') this.drawMiddleDoorPanels(f, selected, off);
+    // 앞면 표시 (로컬 +y 변, ㄱ자는 안쪽으로 꺾인 두 변). 식물·중문은 앞뒤가 없다
+    else if (f.type !== 'plant') {
       c.strokeStyle = selected ? '#2f6fed' : off ? 'rgba(31,40,51,.4)' : '#1f2833';
       c.lineWidth = off ? 2 : 3;
       c.setLineDash(off ? [6, 4] : []);
@@ -859,6 +862,40 @@ export class PlanEditor {
       }
       if (tag) this.customTag(ct.x, ct.y + 9 + 7, off);
     }
+  }
+
+  /** 중문 가구: 양옆 문틀(칠한 칸)과 레일마다 닫힌 유리 문짝(가는 사각형) — 원슬라이딩 한 짝 · 2연동 · 3연동(catalog.middleDoorPanels)
+   *  + 앞쪽에 열리는 쪽 화살표(미는 끝 짝 가운데에서, f.mirror면 오른쪽으로) */
+  drawMiddleDoorPanels(f, selected, off) {
+    const c = this.ctx, T = MIDDLE_LEAF.t / 2, J = MIDDLE_LEAF.jamb;
+    const rect = (x0, y0, x1, y1) => {
+      c.beginPath();
+      [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].forEach(([x, y], i) => {
+        const p = G.rotatePt(x, y, f.rot * G.DEG), q = this.toScr({ x: f.x + p.x, y: f.y + p.y });
+        i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y);
+      });
+      c.closePath();
+    };
+    const ink = selected ? '#2f6fed' : off ? 'rgba(31,40,51,.4)' : '#3b3f45';
+    c.setLineDash(off ? [6, 4] : []);
+    c.fillStyle = ink;
+    for (const s of [-1, 1]) { rect(s * f.w / 2, -f.d / 2, s * (f.w / 2 - J), f.d / 2); c.fill(); }
+    c.lineWidth = 1.2;
+    c.strokeStyle = ink;
+    c.fillStyle = off ? 'rgba(255,255,255,.4)' : 'rgba(255,255,255,.85)';
+    const panels = middleDoorPanels(f);
+    for (const p of panels) { rect(p.x0, p.y - T, p.x1, p.y + T); c.fill(); c.stroke(); }
+    c.setLineDash([]);
+    const lead = panels.find((p) => p.lead), m = (lead.x0 + lead.x1) / 2, w = lead.x1 - lead.x0, y = f.d / 2 + 70;
+    const at = (x) => { const p = G.rotatePt(x, y, f.rot * G.DEG); return this.toScr({ x: f.x + p.x, y: f.y + p.y }); };
+    const from = at(m - lead.open * w * 0.2), to = at(m + lead.open * w * 0.25);
+    const ax = to.x - from.x, ay = to.y - from.y, al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al, k = Math.min(7, al * 0.4);
+    c.lineWidth = selected ? 2 : 1.5;
+    c.beginPath();
+    c.moveTo(from.x, from.y); c.lineTo(to.x, to.y);
+    c.moveTo(to.x - ux * k - uy * k * 0.6, to.y - uy * k + ux * k * 0.6); c.lineTo(to.x, to.y);
+    c.lineTo(to.x - ux * k + uy * k * 0.6, to.y - uy * k - ux * k * 0.6);
+    c.stroke();
   }
 
   /** 빗금 — 경로(shape) 안을 45° 가는 선으로 채운다(선 간격은 화면 px로 늘 같다). pts: 경로를 덮는 도면 점들(mm) — 기본 포함 가구·배치 금지 구역 */

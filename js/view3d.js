@@ -268,7 +268,6 @@ export class View3D {
 
   setTourMode(v) {
     this.tourMode = v;
-    if (!v) this.doorsGhost = false;
     this.scene.background = new THREE.Color(v ? '#cfe2f3' : '#e9edf2');   // 둘러보기: 창밖 하늘
     this.labels.domElement.style.display = v ? 'none' : '';
     this.buildPlan();
@@ -428,9 +427,10 @@ export class View3D {
       this.planGroup.add(g);
     }
     // 문: 문 위 벽(문 높이 ~ 천장) + 문틀 + 도면 기호대로 90° 열린 문짝(미닫이는 벽 면을 따라 끝까지 연 문짝 + 레일).
-    // 둘러보기 중 현관문은 tour.js가 따로 여닫는다. 문짝은 doorLeaves에 모아 둘러보기 중 형태만 보이게 한다(setDoorsGhost)
+    // 둘러보기 중 현관문은 tour.js가 따로 여닫는다. 방문은 문마다 roomDoors에 닫힌 자리·열린 자리를 남겨 두고
+    // 둘러보기 중에는 닫아 둔 채 시작한다 — tour.js가 가까이 가면 열고 멀어지면 닫는다(poseDoor)
     const e = p.entrance;
-    this.doorLeaves = [];
+    this.roomDoors = [];
     for (const d of p.doors || []) {
       const g = doorGeometry(d), mid = { x: (d.a.x + d.b.x) / 2, y: (d.a.y + d.b.y) / 2 };
       const entry = !!e && G.distToSegment(mid, e.a, e.b).dist < 200;   // 현관문 — 두꺼운 철문(문틀도 강철 색)
@@ -446,9 +446,13 @@ export class View3D {
       frame.position.set(mid.x * M, 0, mid.y * M);
       frame.rotation.y = rot;
       this.planGroup.add(frame);
-      if (!isHinged(d)) { this.slidingDoor(d, doorH); continue; }
+      const ctl = { mid, u: g.u, half: g.len / 2, k: 1, ghost: false, leaves: [] };
+      if (!entry) this.roomDoors.push(ctl);
+      if (!isHinged(d)) { this.slidingDoor(d, doorH, ctl); this.closeForTour(ctl); continue; }
       // 문짝: 로컬 +x → 도면 n(문짝이 뻗는 쪽). 로컬 +z는 도면 (-n.y, n.x) = -swing·u 이므로 두께는 틈 안쪽(+u)으로 둔다.
+      // 닫으면 경첩을 축으로 u 쪽으로 90° 돌아 벽 면(경첩 쪽) 안으로 든다. 방문 문짝은 양쪽 문틀(40mm) 사이 폭·문틀 머리 아래 높이.
       // 양여닫이는 양 끝 경첩에 반쪽 짝 둘 (swingLeaves)
+      const half = doorStyle(d) === 'double';
       for (const { door: h, g: lg } of swingLeaves(d)) {
         let leaf;
         if (entry) {   // 철문은 두께 가운데가 원점이라 여닫이 문짝 자리(z = 0~zSide·T)로 감싸 옮긴다. 바깥 면(번호 키)은 닫혔을 때 e.out 쪽
@@ -456,14 +460,15 @@ export class View3D {
           const steel = buildSteelDoor(lg.len * M - 0.01, doorH * M, STEEL_DOOR.t, outZ);
           steel.position.z = (-h.swing * STEEL_DOOR.t) / 2;
           leaf = new THREE.Group().add(steel);
-        } else leaf = buildDoorLeaf(lg.len * M, doorH * M, -h.swing);
+        } else leaf = buildDoorLeaf((lg.len - (half ? 42 : 80)) * M, (doorH - 40) * M, -h.swing);
         leaf.position.set((lg.hinge.x + lg.u.x * 40) * M, 0, (lg.hinge.y + lg.u.y * 40) * M);
-        leaf.rotation.y = -Math.atan2(lg.n.y, lg.n.x);
+        const open = -Math.atan2(lg.n.y, lg.n.x), closed = -Math.atan2(lg.u.y, lg.u.x);
+        leaf.rotation.y = open;
         this.planGroup.add(leaf);
-        this.doorLeaves.push(leaf);
+        ctl.leaves.push({ obj: leaf, open, turn: Math.atan2(Math.sin(closed - open), Math.cos(closed - open)) });
       }
+      this.closeForTour(ctl);
     }
-    if (this.doorsGhost) this.setDoorsGhost(true);
     this.setWallOpacity(this.tourMode ? 1 : this.wallOpacity, false);   // 둘러보기의 불투명은 사용자 설정으로 남기지 않는다
 
     // 그림자 범위를 도면에 맞춘다
@@ -474,30 +479,48 @@ export class View3D {
     this.sun.target.position.set(cx, 0, cz);
   }
 
-  /** 문짝을 형태(모서리 선)만 보이게 / 원래대로. 도면을 다시 그려도 이 상태를 지킨다 */
-  setDoorsGhost(on) {
-    this.doorsGhost = on;
-    for (const leaf of this.doorLeaves || []) setGhost(leaf, on);
+  /** 둘러보기 중이면 방문을 닫아 둔 채 시작한다(편집 3D는 도면 기호대로 열어 둔다) */
+  closeForTour(ctl) {
+    if (this.tourMode) this.poseDoor(ctl, 0);
+  }
+
+  /**
+   * 방문 한 짝 묶음(roomDoors의 ctl)을 열린 정도 k(0 닫힘 ~ 1 열림)로 놓는다. e는 k를 부드럽게 바꾼 값(없으면 k).
+   * 다 열리면(k = 1) 문짝을 형태(모서리 선)만 보이게 해 문 너머 방이 보이도록 하고, 닫히기 시작하면 원래대로 돌린다.
+   */
+  poseDoor(ctl, k, e = k) {
+    ctl.k = k;
+    for (const l of ctl.leaves) {
+      if (l.slide) {
+        const [c0, c1] = l.slide;
+        l.obj.position.set(c0.x + (c1.x - c0.x) * e, l.obj.position.y, c0.z + (c1.z - c0.z) * e);
+      } else l.obj.rotation.y = l.open + l.turn * (1 - e);
+    }
+    const ghost = k >= 1 && this.tourMode;
+    if (ghost !== ctl.ghost) {
+      ctl.ghost = ghost;
+      for (const l of ctl.leaves) setGhost(l.obj, ghost);
+    }
     this.invalidate();
   }
 
   /**
    * 미닫이·미서기·중문: 문짝마다 열린 자리(shift)로 밀어 둔다 — 미닫이는 문짝 폭의 92%, 미서기는 b 쪽 짝이 a 쪽 짝 위로,
    * 중문은 세 짝이 a 끝에 겹쳐 모인다.
-   * 문 높이에 닫힌 자리 ~ 열린 자리를 덮는 레일(중문은 레일 셋 폭)
+   * 문 높이에 닫힌 자리 ~ 열린 자리를 덮는 레일(중문은 레일 셋 폭). 짝마다 닫힌 자리·열린 자리를 ctl.leaves에 남긴다(둘러보기 여닫기)
    */
-  slidingDoor(d, doorH) {
+  slidingDoor(d, doorH, ctl) {
     const s = slidingPanels(d), rot = -Math.atan2(s.u.y, s.u.x), T = SLIDE.t * M, glass = doorStyle(d) === 'middle';
     let lo = Infinity, hi = -Infinity;
     for (const pn of s.panels) {
       const w = pn.s1 - pn.s0, m = (pn.s0 + pn.s1) / 2 + pn.shift, edge = pn.shift > 0 ? -1 : 1;   // 손잡이는 열린 뒤 틈 쪽 끝
       lo = Math.min(lo, pn.s0, pn.s0 + pn.shift); hi = Math.max(hi, pn.s1, pn.s1 + pn.shift);
       const leaf = glass ? buildGlassLeaf(w * M, (doorH - 15) * M, T, edge) : buildSlidingLeaf(w * M, (doorH - 15) * M, T, edge);
-      const c = s.at(m, pn.off);
+      const c = s.at(m, pn.off), c0 = s.at(m - pn.shift, pn.off);
       leaf.position.set(c.x * M, 0.005, c.y * M);
       leaf.rotation.y = rot;
       this.planGroup.add(leaf);
-      this.doorLeaves.push(leaf);
+      ctl.leaves.push({ obj: leaf, slide: [{ x: c0.x * M, z: c0.y * M }, { x: c.x * M, z: c.y * M }] });
     }
     // 레일: 문짝 레일들을 덮는 폭. 벽 면 밖에 붙는 미닫이·중문은 벽 면까지 이어 붙인다(미서기는 벽 두께 안)
     const offs = s.panels.map((pn) => pn.off);
@@ -532,7 +555,7 @@ export class View3D {
     for (const f of state.furniture) {
       alive.add(f.id);
       const picked = selIds.has(f.id);
-      const key = [f.type, f.w, f.d, f.h, f.seats, f.people, f.mirror, f.counterD, f.legD, f.plant, f.wstyle, f.wstyle === 'mix' && f.mix, f.noDoor, f.stool, f.drape, f.ductL, f.ductR, f.onCounter, f.type === 'plant' && f.elev, f.color, f.libId, f.usePhoto, f.disabled, picked, bad.has(f.id)].join('|');
+      const key = [f.type, f.w, f.d, f.h, f.seats, f.people, f.mirror, f.counterD, f.legD, f.plant, f.wstyle, f.wstyle === 'mix' && f.mix, f.noDoor, f.mstyle, f.noHead, f.stool, f.drape, f.ductL, f.ductR, f.onCounter, f.type === 'plant' && f.elev, f.color, f.libId, f.usePhoto, f.disabled, picked, bad.has(f.id)].join('|');
       let e = this.fmap.get(f.id);
       if (!e || e.key !== key || force) {
         if (e) { this.furnGroup.remove(e.obj); disposeObject(e.obj); }
