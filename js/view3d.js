@@ -22,6 +22,35 @@ export const SHOTS = [
   { name: '오른쪽', dir: [0.6, 0.75, 0.62] },
 ];
 const LOW_WALL_MM = 1000;
+
+/** 빗금 칸 콘크리트 겉면 — 시멘트 얼룩·기공 점을 찍은 캔버스 한 장(1m마다 되풀이)을 함께 쓴다 */
+let concreteTex = null;
+function concreteTexture() {
+  if (concreteTex) return concreteTex;
+  const S = 256, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#d6d4cf';
+  g.fillRect(0, 0, S, S);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 260; i++) {   // 넓은 얼룩
+    const v = 196 + Math.floor(rnd() * 40);
+    g.fillStyle = `rgba(${v},${v - 2},${v - 6},0.25)`;
+    g.beginPath();
+    g.arc(rnd() * S, rnd() * S, 4 + rnd() * 18, 0, Math.PI * 2);
+    g.fill();
+  }
+  for (let i = 0; i < 1400; i++) {  // 잔 기공
+    const v = 120 + Math.floor(rnd() * 70);
+    g.fillStyle = `rgba(${v},${v},${v - 4},0.5)`;
+    g.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+  }
+  concreteTex = new THREE.CanvasTexture(c);
+  concreteTex.wrapS = concreteTex.wrapT = THREE.RepeatWrapping;
+  concreteTex.colorSpace = THREE.SRGBColorSpace;
+  return concreteTex;
+}
 /** 둘러보기에서 바닥을 내리는 곳 (mm): 현관(신발 벗는 곳)과 욕실·화장실. 회색 타일로 깐다 */
 export const SUNKEN = { entry: 120, bath: 60, entryDepth: 1200, tile: 600 };
 
@@ -410,6 +439,20 @@ export class View3D {
         at = Math.max(at, c1);
       }
       if (len > at) this.wallPiece(o, u, at, len, 0, Hmm, w.t, mat);
+    }
+    // 빗금 칸(plan.blocked — 샤프트 등)은 콘크리트로 꽉 찬 곳이라 벽 높이(‘벽 낮게’면 잘린 높이)까지 시멘트 덩어리로 채운다
+    for (const z of p.blocked || []) {
+      if (z.pts.length < 3) continue;
+      const shape = new THREE.Shape(z.pts.map((q) => new THREE.Vector2(q.x * M, -q.y * M)));
+      const mesh = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth: (Hmm - 2) * M, bevelEnabled: false }),   // 벽 윗면과 겹쳐 깜박이지 않게 2mm 낮게
+        new THREE.MeshStandardMaterial({ color: '#b9b6b0', map: concreteTexture(), roughness: 1 }),
+      );
+      mesh.rotation.x = -Math.PI / 2;   // 모양 평면(x, -y) → 바닥(x, z), 밀어낸 쪽이 위(+y)
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.isWall = true;      // 벽 투명도를 함께 따른다
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: '#8f8c86' })));
+      this.planGroup.add(mesh);
     }
     // 창: 창 아래 벽 + 창틀·유리 + 창 위 벽 ('벽 낮게'에서는 잘린 높이까지만)
     for (const win of wins) {

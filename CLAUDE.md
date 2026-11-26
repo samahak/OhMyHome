@@ -419,6 +419,7 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
 - 새 가구는 `dropPoint()`가 화면 가운데에서 나선형으로 돌며 벽·가구와 겹치지 않는 첫 자리에 놓는다.
 - **배치 금지 구역 `plan.blocked`**(`{ id, pts }`, 도면의 빗금 칸 — 샤프트 등): `G.findCollisions(furniture, walls, blocked)`가 벽처럼 재므로
   (WALL_OK 종류는 넘어간다) 부르는 곳은 늘 셋째 인자로 `plan.blocked`를 넘긴다. 2D는 회색 빗금 + 점선 테두리(`editor.hatch`)로 그린다.
+  3D는 콘크리트로 꽉 찬 곳으로 보고 벽 높이('벽 낮게'면 잘린 높이)까지 시멘트 덩어리(`concreteTexture()`, `isWall`이라 벽 투명도도 따른다)로 채운다.
   샘플 JSON에는 생성 스크립트의 샤프트 사각형이 들어 있고, `blocked` 키가 없는 예전 프로젝트·저장본을 열면 `blockedForOldProject()`가
   `wallDetect.findHatchRects()`(빗금 바탕 #e3e5e9 · 선 #9aa1ab 색의 8px 칸 → 사각형, ㄱ자는 둘)로 한 번 찾아 넣는다. `setScale()`도 함께 옮긴다.
 - 겹침 판정은 `G.findCollisions()` 하나다. 맞닿기만 한 것은 겹침이 아니도록 꼭짓점을 1~2mm 안쪽으로 줄여 잰다.
