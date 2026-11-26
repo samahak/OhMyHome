@@ -3,6 +3,9 @@
 // 벽들의 바깥 사각형 밖은 모두 막는다(창이 벽 틈으로 잡힌 도면에서 밖으로 나가지 않게).
 import { wallCorners, furnitureParts, pointInPoly, distToSegment, boundsOf } from './geometry.js';
 
+/** 걸어서 지나가는 가구 — 커튼 봉(천을 젖힌다) · 중문(밀어 열고 지나간다) */
+const PASS_THROUGH = new Set(['curtain_rod', 'middle_door']);
+
 export function buildGrid(walls, furniture, { cell = 100, radius = 220, margin = 300 } = {}) {
   const b = boundsOf(walls.flatMap((w) => [w.a, w.b]));
   if (!b) return null;
@@ -16,9 +19,9 @@ export function buildGrid(walls, furniture, { cell = 100, radius = 220, margin =
       if (c.x < b.minX || c.x > b.maxX || c.y < b.minY || c.y > b.maxY) blocked[j * nx + i] = 1;
     }
   }
-  // 높이 걸린 것(벽걸이 등)과 커튼 봉(천을 젖히고 지나간다)은 걸어서 지나갈 수 있다
+  // 높이 걸린 것(벽걸이 등)과 커튼 봉·중문(PASS_THROUGH)은 걸어서 지나갈 수 있다
   const polys = walls.map((w) => wallCorners(w))
-    .concat(furniture.filter((f) => !f.disabled && (f.elev || 0) < 1200 && f.type !== 'curtain_rod').flatMap((f) => furnitureParts(f)));
+    .concat(furniture.filter((f) => !f.disabled && (f.elev || 0) < 1200 && !PASS_THROUGH.has(f.type)).flatMap((f) => furnitureParts(f)));
   for (const poly of polys) {
     const pb = boundsOf(poly);
     const i0 = Math.max(0, Math.floor((pb.minX - radius - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((pb.maxX + radius - x0) / cell));

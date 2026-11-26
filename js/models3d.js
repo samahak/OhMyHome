@@ -1,7 +1,7 @@
 // 샘플 가구의 3D 모양. 단위는 m, 원점은 바닥 사각형 가운데, 앞면은 +z.
 // 모양은 박스·원기둥 몇 개로 단순하게 만들고 크기(W·D·H)에 맞춰 늘린다.
 import * as THREE from 'three';
-import { lCounterDepth, lLegDepth, plantOf, WARDROBE_STYLES, wardrobeStyle, mixStyles, COUNTER_TOP, rodDrape } from './catalog.js';
+import { BED_NOHEAD, lCounterDepth, lLegDepth, plantOf, WARDROBE_STYLES, wardrobeStyle, mixStyles, COUNTER_TOP, rodDrape, middleDoorPanels, MIDDLE_LEAF } from './catalog.js';
 
 // 같은 지오메트리를 여러 메시가 scale만 바꿔 함께 쓴다 (disposeObject가 버리지 않는다)
 const geoCache = new Map();
@@ -712,17 +712,20 @@ function aircon(g, W, D, H, c) {
   box(g, W * 0.3, 0.05, 0.01, 0, H * 0.62, D / 2 + 0.005, mat('#3b8fd9', { emissive: '#1b5fa0', emissiveIntensity: 0.6 }));
 }
 
-function bed(g, W, D, H, c) {
-  const frameH = 0.26, mattH = 0.22, wood = mat(c);
+/** 침대: 프레임 + 매트리스 + 머리판(H까지) + 베개·이불. f.noHead(무헤드)면 머리판 없이 매트리스가 프레임 뒤 끝까지 온다 */
+function bed(g, W, D, H, c, f = {}) {
+  const frameH = 0.26, mattH = 0.22, wood = mat(c), head = f.noHead ? 0 : BED_NOHEAD.head / 1000;
   box(g, W, frameH, D, 0, frameH / 2, 0, wood);
-  const mattTop = frameH + mattH;
-  box(g, W - 0.05, mattH, D - 0.12, 0, frameH + mattH / 2, 0.04, mat('#f3f2ee', { roughness: 0.95 }));
-  const headH = Math.max(H, mattTop + 0.1);
-  box(g, W, headH, 0.07, 0, headH / 2, -D / 2 + 0.035, wood);
+  const mattTop = frameH + mattH, back = -D / 2 + head;   // 매트리스·베개가 시작하는 뒤 끝
+  box(g, W - 0.05, mattH, D - head - 0.05, 0, frameH + mattH / 2, (back + D / 2) / 2, mat('#f3f2ee', { roughness: 0.95 }));
+  if (head) {
+    const headH = Math.max(H, mattTop + 0.1);
+    box(g, W, headH, head, 0, headH / 2, -D / 2 + head / 2, wood);
+  }
   const pillows = W >= 1.3 ? 2 : 1, pw = (W - 0.2) / pillows - 0.06;
   for (let i = 0; i < pillows; i++) {
     const x = -W / 2 + 0.1 + (pw + 0.06) * i + pw / 2 + 0.03;
-    box(g, pw, 0.12, 0.38, x, mattTop + 0.06, -D / 2 + 0.07 + 0.26, mat('#ffffff', { roughness: 1 }));
+    box(g, pw, 0.12, 0.38, x, mattTop + 0.06, back + 0.26 + (head ? 0 : 0.04), mat('#ffffff', { roughness: 1 }));
   }
   const blanket = D * 0.62;
   box(g, W - 0.02, 0.05, blanket, 0, mattTop + 0.02, D / 2 - blanket / 2 - 0.02, mat('#9db7d6', { roughness: 1 }));
@@ -1062,8 +1065,8 @@ export const MIDDLE_FRAME = '#3b3f45';
  * 현관 중문 유리 문짝 (m). 원점은 문짝 바닥 가운데, 폭 x, 두께 z. 가는 알루미늄 틀 + 투명 유리 + 허리 띠,
  * x = edge 쪽 끝에 길쭉한 세로 손잡이.
  */
-export function buildGlassLeaf(W, H, T, edge = 1) {
-  const g = new THREE.Group(), al = mat(MIDDLE_FRAME, { roughness: 0.4, metalness: 0.4 }), fw = 0.035;
+export function buildGlassLeaf(W, H, T, edge = 1, { color = MIDDLE_FRAME, handle = true } = {}) {
+  const g = new THREE.Group(), al = mat(color, { roughness: 0.4, metalness: 0.4 }), fw = 0.035;
   box(g, fw, H, T, -W / 2 + fw / 2, H / 2, 0, al);
   box(g, fw, H, T, W / 2 - fw / 2, H / 2, 0, al);
   box(g, W - 2 * fw, 0.06, T, 0, 0.03, 0, al);
@@ -1071,8 +1074,27 @@ export function buildGlassLeaf(W, H, T, edge = 1) {
   box(g, W - 2 * fw, 0.012, T * 0.6, 0, H * 0.48, 0, al);   // 허리 띠
   const glass = new THREE.MeshStandardMaterial({ color: '#dcebf2', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false });
   box(g, W - 2 * fw, H - 0.06 - fw, 0.006, 0, 0.06 + (H - 0.06 - fw) / 2, 0, glass).castShadow = false;
-  for (const k of [1, -1]) box(g, 0.02, 0.6, 0.02, edge * (W / 2 - fw - 0.03), 1.0, k * (T / 2 + 0.012), al);
+  if (handle) for (const k of [1, -1]) box(g, 0.02, 0.6, 0.02, edge * (W / 2 - fw - 0.03), 1.0, k * (T / 2 + 0.012), al);
   return g;
+}
+
+/**
+ * 중문 가구(middle_door): 양옆 문틀 + 위 레일 박스 + 바닥 레일 + 닫힌 유리 문짝(catalog.middleDoorPanels — 원슬라이딩 한 짝 · 2연동 · 3연동).
+ * 문짝은 레일마다 깊이를 달리해 이웃 짝과 겹치고, 손잡이는 미는 끝 짝(lead)의 열리는 쪽 반대 끝에 단다(f.mirror면 좌우 반대). c는 문틀 색.
+ */
+function middleDoor(g, W, D, H, c, f = {}) {
+  const al = mat(c, { roughness: 0.4, metalness: 0.4 }), jamb = MIDDLE_LEAF.jamb / 1000, head = MIDDLE_LEAF.head / 1000;
+  for (const s of [-1, 1]) box(g, jamb, H, D, s * (W / 2 - jamb / 2), H / 2, 0, al);
+  box(g, W - 2 * jamb, head, D, 0, H - head / 2, 0, al);
+  box(g, W - 2 * jamb, 0.008, D, 0, 0.004, 0, al);   // 바닥 레일
+  const panels = middleDoorPanels({ w: W * 1000, d: D * 1000, mstyle: f.mstyle, mirror: f.mirror });
+  const T = MIDDLE_LEAF.t / 1000, ph = H - head - 0.012;
+  panels.forEach((p) => {
+    const leaf = buildGlassLeaf((p.x1 - p.x0) / 1000, ph, T, -p.open, { color: c, handle: p.lead });
+    leaf.position.set((p.x0 + p.x1) / 2000, 0.008, p.y / 1000);
+    leaf.userData.slide = { x: leaf.position.x, shift: p.shift / 1000 };   // 둘러보기에서 x를 shift만큼 밀어 연다
+    g.add(leaf);
+  });
 }
 
 /** 중문 위 고정 유리 (m): 문 높이 ~ 천장. 원점은 바닥 가운데(y = 0이 상부창 아래), 폭 x, 두께 z */
@@ -1123,7 +1145,7 @@ export function buildWindow(W, H, T, sill) {
 const BUILDERS = {
   fridge_side: (g, W, D, H, c) => fridge(g, W, D, H, c, true),
   fridge_top: (g, W, D, H, c) => fridge(g, W, D, H, c, false),
-  kimchi, kimchi_stand: kimchiStand, washer, wash_tower: washTower, top_washer: topWasher, wardrobe, shoe_cabinet: shoeCabinet, microwave_cabinet: microwaveCabinet, curtain, curtain_rod: curtainRod, drawer, shelf, wood_shelf: woodShelf, shelf_cabinet: shelfCabinet, shower, plant, tvstand, tv, wallpad, aircon, aircon_outdoor: airconOutdoor, erv, wall_light: wallLight, bath_shelf: bathShelf, bath_upper_shelf: bathUpperShelf,
+  kimchi, kimchi_stand: kimchiStand, washer, wash_tower: washTower, top_washer: topWasher, wardrobe, shoe_cabinet: shoeCabinet, microwave_cabinet: microwaveCabinet, curtain, curtain_rod: curtainRod, middle_door: middleDoor, drawer, shelf, wood_shelf: woodShelf, shelf_cabinet: shelfCabinet, shower, plant, tvstand, tv, wallpad, aircon, aircon_outdoor: airconOutdoor, erv, wall_light: wallLight, bath_shelf: bathShelf, bath_upper_shelf: bathUpperShelf,
   bed, sofa, table, desk, chair, vanity, toilet, basin, bathtub, kitchen_counter: kitchenCounter, kitchen_l: kitchenL, water_purifier: waterPurifier, box: plain,
 };
 

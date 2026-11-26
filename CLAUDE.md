@@ -66,6 +66,7 @@ js/walkGrid.js         둘러보기용 걸을 수 있는 칸 지도 · A* 길 �
 js/fixtures.js         현관·욕실·주방 설비 자동 배치 (신발장·변기·세면대·욕조·주방 싱크대)          (DOM 없음)
 js/windows.js          창 자동 찾기 — 도면 이미지에서 벽 위의 연한 구간 + 바깥벽 틈                 (DOM 없음)
 js/doors.js            문 자동 찾기 — 벽 틈 중 도면 이미지에 여닫이 문 기호(문짝 선 + 호)가 있는 곳 · 미닫이 문짝 자리 (DOM 없음)
+js/hall.js             둘러보기 출발점 공용 홀 — 엘리베이터 한 대 · 계단실 · 큰 창 · 홀 아래·위 코어 외벽
 js/scenery.js          둘러보기 창밖 풍경 — 층수 높이의 땅, 우리 동, 도로·차·가로수, 빌라, 아파트, 숲, 먼 산, 하늘
 js/samplePlan.js       체험용 샘플 도면 (캔버스로 그림, 1px = 10mm)
 js/xlsx.js             아주 작은 엑셀(.xlsx) 쓰기 — 시트 하나, 글자·숫자·수식 칸, 서식 몇 개, 무압축 zip     (DOM 없음)
@@ -190,6 +191,13 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
   모두 막는다** — 이미지에서 인식한 벽은 창 자리가 틈이라 그대로 두면 창으로 걸어 나간다.
 - 둘러보기 중에는 **현관문 틈을 벽으로 막은 지도**를 쓴다. 막지 않으면 들를 곳이 공용 홀(밖)까지 잡힌다.
   현관 앞 → 문 → 현관 안쪽 구간은 지도를 쓰지 않고 정해진 직선으로 걷는다.
+- **공용 홀**(`hall.buildHall`, `Tour.hall`): 출발점(현관문 밖 1.4m) 뒤쪽. 로컬 x = 현관문 줄(u = (out.y, -out.x)), z = `entrance.out`, 원점 = 현관문 가운데인
+  묶음이다. 바닥·천장은 로컬 사각형(`HALL.left`·`right` × 뒷벽까지) 안의 **집 바깥 칸(`Tour.isOutside`)만** 100mm 칸으로 깔고(현관이 오목하면 집 벽이 옆벽),
+  열린 변에만 벽을 세운다. 뒷벽은 집 벽 바깥 모서리가 가장 멀리 나온 곳 + `beyond`(2.2m, 최소 3.6m) — 집 천장 판(벽 바깥 사각형 + 2m) 밖이라 계단실 위가 막히지 않는다.
+  뒷벽에 계단실 입구(비상구 표지) · 엘리베이터 한 대(`HALL.carX`, 출발점 바로 뒤, 층 표시는 `plan.floor`, 오른쪽에 호출 버튼) · 큰 창(`HALL.win`, `buildWindow` — 창밖은 scenery)이 있고,
+  계단실은 뒷벽 너머에 반층(`FLOOR_H / 2`)씩 꺾인 계단 넷(위층·아래층)과 층참. 홀 아래(땅까지)·위(꼭대기까지)는 코어 외벽 상자다.
+  홀 바닥은 집 나무 바닥(벽 바깥 사각형 + 20cm)보다 2mm 위에 깐다. 자동 진행의 첫 단계(steps[0], `type: 'turn'`)는 홀(엘리베이터)을 보고 `hold`초 있다가 현관문 쪽으로 돌아선다.
+  직접 걷기 지도는 벽 사각형 밖을 막지 않고 자유롭게 움직이므로(막힌 칸에서 시작) 홀 안을 걸어 다닐 수 있다(벽은 통과한다).
 - 현관 안쪽(`inside`)에 들어서면 먼저 현관을 한 바퀴 둘러본다(steps[3], 들를 곳 개수에는 안 든다).
 - 들를 곳은 `Tour.planPlaces()`가 정한다. **방문(중문 포함 `plan.doors` 전부)을 벽으로 막은 가구 없는 지도**를 `zonesOf()`로 이어진 칸
   덩어리(구역)로 나눈다. 가장 넓은 구역이 거실·주방·복도가 트인 공간이고, 현관 안쪽 점의 구역(중문이 있으면 따로)은 현관이다.
@@ -254,6 +262,7 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
 - 경첩·여는 쪽을 손으로 바꾸면 `auto: false`가 된다. 경첩을 반대로 하면 a↔b를 바꾸고 swing도 뒤집는다(법선이 뒤집히므로).
 - 3D: 문 위 벽(`catalog.DOOR.h` ~ 천장, `wallPiece`) + 문틀 + 90° 열린 문짝(`models3d.buildDoorFrame/buildDoorLeaf`).
   둘러보기 중 현관 자리의 문은 그리지 않는다(`tour.js`가 여닫는 현관문을 따로 만든다). 문짝은 길 찾기 장애물에 넣지 않는다.
+  둘러보기 중 방문은 닫힌 채 시작해 가까이 가면 열린다(아래 '둘러보기 방문 여닫기').
 - **현관문은 두꺼운 철문이고 밖(공용 홀)으로 열린다.** 현관 자리(entrance에서 200mm 안)의 여닫이 문짝은 `models3d.buildSteelDoor`(강철 `STEEL_DOOR` —
   두께 75mm, 양면 판 무늬·레버·도어 렌즈·경첩, 바깥 면 번호 키 도어록, 안쪽 면 도어록 몸체·도어 클로저)로, 문틀도 강철 색으로 그린다(편집 3D·둘러보기 둘 다).
   바깥 면은 닫혔을 때 `entrance.out` 쪽 면이다. 둘러보기는 `Tour.doorOpen`을 `e.out` 쪽으로 돌린다. 샘플 도면의 현관문(swing)도 모두 밖으로 열린다.
@@ -274,10 +283,13 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
     `doors.moveDoorAlong(door, walls, dist)` — 문 폭에 수직으로만 옮기고, 새 가운데에서 양쪽으로 쏜 반직선이 닿는 벽까지로 a·b를 다시 잡는다.
     양옆 벽이 없거나(복도로 나감) 벽 속이면 null이라 그 자리로는 가지 않는다.
   - 속성에서 모양을 고르면 `editor.doorStyle`에 남아 🚪 문 도구로 새로 다는 문도 그 모양이 된다.
-- 둘러보기에서 집 안에 있으면 문짝(`view.doorLeaves`, 현관문 `Tour.pivot`)을 `models3d.setGhost()`로
-  거의 투명한 면 + 모서리 선으로 바꾼다(`Tour.updateDoorsGhost`, 바뀔 때만). 밖은 `Tour.isOutside`(벽·창·현관문·모든 틈을 막은 `G.outsideTester`)와
+- **둘러보기 방문 여닫기**: `buildPlan`이 현관문이 아닌 문마다 `view.roomDoors`에 `{ mid, u, half, k, ghost, leaves }`를 남긴다 — 짝마다 여닫이는
+  열린 각 `open`과 닫힐 때 돌 각 `turn`(경첩 축, u 쪽으로 90°), 미닫이 계열은 닫힌·열린 자리 `slide`(m). 편집 3D는 열어 둔 채(k = 1)이고,
+  둘러보기 중(`tourMode`)에는 닫아 둔 채 그린다(`closeForTour`). `Tour.updateRoomDoors`가 문 틈(문 폭 선분)까지 거리로 `ROOM_DOOR_NEAR`(1.2m) 안이면 열고
+  `ROOM_DOOR_FAR`(2m)보다 멀면 닫는다(사이에서는 그대로). `view.poseDoor(ctl, k, e)`가 자리를 놓고, **다 열렸을 때(k = 1)만** 문짝을 `models3d.setGhost()`
+  (거의 투명한 면 + 모서리 선)로 바꾼다. 방문 문짝은 양쪽 문틀(40mm) 사이 폭 · 문틀 머리 아래 높이라 닫으면 문틀 안에 든다(양여닫이 반쪽 짝은 가운데에서 만난다).
+- 현관문(`Tour.pivot`)은 집 안에 있으면 늘 투명이다(`Tour.updateDoorsGhost`, 바뀔 때만). 밖은 `Tour.isOutside`(벽·창·현관문·모든 틈을 막은 `G.outsideTester`)와
   현관문 문턱(줄에서 안쪽 300mm까지, 문 폭 안)만이다 — 현관문 줄만 보면 그보다 바깥쪽에 있는 실외기실·발코니에서 투명이 풀린다. 원래 재질은 `userData.solid`에 두고 되돌린다.
-  `view.doorsGhost`는 도면을 다시 그려도 유지되고, `setTourMode(false)`에서 끈다.
 
 ### 창 (`windows.js`, `G.findWindowGaps`)
 
@@ -357,6 +369,13 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
   그 자리 벽 사이로 바로 늘고 준다. 가로를 직접 고치면 `f.manualW = true`(속성 '벽 사이에 자동으로 맞춤' 끔). 커튼은 `f.drape`(`ROD_DRAPES` — 없으면 open
   양옆으로 걷음 · closed 쳐 둠 · none 봉만, `rodDrape()`). 3D `models3d.curtainRod`(주름은 커튼과 같은 `pleats`). 벽·가구와 겹쳐도 되고(`WALL_OK`·`OVERLAP_ANY`),
   둘러보기 길(`buildGrid`)에서는 빼서 천을 지나 걷는다.
+- **중문 가구(`middle_door`)**: 문틀째 세우는 유리 미닫이(도면 문 `style: 'middle'`과 따로 — 가구라 가격·배치 안을 따른다). 방식은 `f.mstyle`(`catalog.MIDDLE_DOOR_STYLES` — 없으면 `one` 원슬라이딩, `two` 2연동,
+  `three` 3연동, `middleDoorStyle()`). 이름은 방식과 상관없이 '중문'. 속성 '중문 방식'을 바꾸면(`applyMiddleStyle`) 문틀 깊이 d를 레일 수에 맞춘 기본값(100·140·180)으로 바꾼다.
+  앞에서 볼 때 왼쪽(-x)으로 열리고, `f.mirror`(⇋ 좌우 반전, ㄱ자 싱크대와 같은 `mirror` 버튼)면 x를 뒤집어 오른쪽으로 열린다.
+  문짝 자리는 `catalog.middleDoorPanels(f)`(레일마다 깊이를 나눠 이웃 짝과 `MIDDLE_LEAF.lap`씩 겹친 닫힌 자리, 미는 끝 짝 `lead`, 열리는 쪽 `open`) 하나를 2D(`editor.drawMiddleDoorPanels` — 양옆 문틀 + 가는 문짝 + 앞쪽 열리는 쪽 화살표)와
+  3D(`models3d.middleDoor` — `buildGlassLeaf`에 문틀 색, 손잡이는 lead 짝에만)가 함께 쓴다. 색상은 문틀 색이라 2D 바닥은 유리색으로 칠한다. 둘러보기 길(`walkGrid` `PASS_THROUGH`)은 막지 않고,
+  둘러보기 중 문 앞뒤 1.5m 안에 들면 `Tour.updateMiddleDoors`가 짝마다 `shift`(원슬라이딩은 문짝 폭, 연동은 열리는 쪽 끝 짝 위로 모임)만큼 `leaf.userData.slide`를 밀어 열고(`MIDDLE_SEC`), 멀어지면 닫는다.
+- **무헤드 침대(`bed` + `f.noHead`)**: 머리판 없이 프레임 + 매트리스. 속성 '무헤드'(`applyNoHead`)를 켜면 높이를 `catalog.BED_NOHEAD.h`(480) 이하로 맞추고 이름 '…침대' 앞에 '무헤드 '를 붙인다. **가로·깊이는 건드리지 않는다**(사용자가 정한 세로 길이 — 3D는 머리판 자리까지 매트리스를 늘린다). 끄면 이름을 되돌리고 높이는 가로가 가장 가까운 침대 카드 높이로.
 - **스툴(`chair` + `f.stool`)**: 등받이 없는 의자. 높이 H가 곧 앉는 면이라 `chairUnderDesk`는 앉는 면을 H로 보고(책상 밑에 통째로 들어간다),
   속성 '등받이 없음'을 켜고 끌면(`applyStool`) 높이·기본 크기(`catalog.STOOL` ↔ 의자 카드)와 이름('의자'↔'스툴')을 함께 맞춘다.
 - 거울은 비출 환경맵이 없어 금속성을 높이면 검게 나온다. `MIRROR()`(밝은 회청색, 낮은 금속성)를 쓴다.

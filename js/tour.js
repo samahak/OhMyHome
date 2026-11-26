@@ -8,6 +8,7 @@ import * as G from './geometry.js';
 import { buildGrid, isFree, nearestFree, findPath, roomCenters, orderByWalk, clearance, zonesOf, walkSteps, cellOf, centerOf } from './walkGrid.js';
 import { innerBox } from './fixtures.js';
 import { buildScenery } from './scenery.js';
+import { buildHall } from './hall.js';
 import { DOOR } from './catalog.js';
 import { setGhost, buildSteelDoor, STEEL_DOOR } from './models3d.js';
 
@@ -18,6 +19,10 @@ const WALK = 1400;         // 직접 걸을 때 mm/s
 const TURN = 1.6;          // 방향키로 돌 때 rad/s
 const LOOK_SEC = 12;       // 한 곳에서 한 바퀴 둘러보는 시간 s (걷는 속도와 따로. 천천히 시작·끝나서 가장 빠를 때 약 1 rad/s)
 const DOOR_SEC = 1.8;
+const MIDDLE_SEC = 0.9;    // 중문 가구가 옆으로 밀려 열리고 닫히는 시간 s
+const ROOM_DOOR_SEC = 1.0; // 방문이 열리고 닫히는 시간 s
+const ROOM_DOOR_NEAR = 1200;  // 문 틈에서 이만큼(mm) 가까이 오면 방문을 연다
+const ROOM_DOOR_FAR = 2000;   // 이만큼(mm) 멀어지면 닫는다 (그 사이에서는 그대로 — 문 앞에서 서성여도 덜컹이지 않게)
 const PITCH_OUT = -0.04;   // 현관 밖에서 시선 (거의 정면 — 현관문이 보이게)
 const PITCH_WALK = -0.14;  // 집 안에서 걸을 때 시선 (약 8° 아래)
 const PITCH_LOOK = -0.24;  // 들른 곳에서 둘러볼 때 시선 (약 14° 아래 — 바닥에 놓인 가구가 화면 가운데쯤 오게)
@@ -59,11 +64,12 @@ export class Tour {
       || { x: this.mid.x - e.out.x * 900, y: this.mid.y - e.out.y * 900 };
     this.planPlaces(closed);
 
+    // 엘리베이터에서 내린 쪽(공용 홀 뒷벽 — hall.js)을 보고 시작해 현관문 쪽으로 돌아선다
     this.pos = { ...this.outside };
-    this.yaw = Math.atan2(-e.out.y, -e.out.x);
+    this.yaw = Math.atan2(e.out.y, e.out.x);
     this.pitch = PITCH_OUT;
     this.steps = [
-      { type: 'wait', t: 0.9, text: '현관 앞에 섰습니다' },
+      { type: 'turn', t: 3.4, hold: 1.4, to: Math.atan2(-e.out.y, -e.out.x), text: '엘리베이터에서 내려 현관 앞에 섰습니다' },
       { type: 'door', t: DOOR_SEC, text: '현관문을 엽니다' },
       { type: 'go', via: [this.mid], to: this.inside, text: '들어갑니다' },
       { type: 'look', t: LOOK_SEC, text: '현관 둘러보는 중' },
@@ -337,6 +343,9 @@ export class Tour {
       this.group.add(head);
     }
     this.buildCeiling(H);
+    // 현관 밖 공용 홀: 엘리베이터 · 계단실 · 바깥이 보이는 큰 창 (출발점 뒤쪽)
+    this.hall = buildHall({ entrance: e, walls: state.plan.walls, isOutside: this.isOutside, H, floor: state.plan.floor || 10 });
+    this.group.add(this.hall.group);
     // 창밖 풍경: 층수만큼 아래에 땅, 앞 도로·빌라, 사방 아파트, 먼 산
     const b = this.grid.bounds, t = 100;   // 벽 중심선 바깥 사각형 + 바깥벽 두께 절반
     this.scenery = buildScenery({ minX: (b.minX - t) * M, maxX: (b.maxX + t) * M, minZ: (b.minY - t) * M, maxZ: (b.maxY + t) * M, floor: state.plan.floor || 10 });
@@ -479,11 +488,53 @@ export class Tour {
     this.manual(dt);
     if (this.auto && !this.finished) this.autoStep(dt);
     this.updateDoorsGhost();
+    this.updateMiddleDoors(dt);
+    this.updateRoomDoors(dt);
     this.applyCamera();
   }
 
   /**
-   * 집 안에 들어오면 현관문·방문 문짝을 형태만 보이게 해 문 너머 방이 보이도록 한다.
+   * 중문 가구(middle_door): 가까이 가면(문 앞뒤 1.5m, 문 폭 양옆 60cm 안) 문짝을 옆으로 밀어 열고, 멀어지면 닫는다.
+   * 짝마다 catalog.middleDoorPanels의 shift만큼 민다(models3d가 leaf.userData.slide에 남긴다). 여닫는 데 MIDDLE_SEC.
+   * 열린 정도는 가구 3D 묶음의 userData.openK — 도면을 다시 그려 묶음을 새로 만들면 닫힌 자리에서 다시 시작한다.
+   */
+  updateMiddleDoors(dt) {
+    for (const f of state.furniture) {
+      if (f.type !== 'middle_door' || f.disabled) continue;
+      const obj = this.view.fmap.get(f.id)?.obj;
+      if (!obj) continue;
+      const l = G.rotatePt(this.pos.x - f.x, this.pos.y - f.y, -f.rot * G.DEG);
+      const near = Math.abs(l.y) < 1500 && Math.abs(l.x) < f.w / 2 + 600;
+      const k0 = obj.userData.openK || 0, k = Math.max(0, Math.min(1, k0 + (near ? dt : -dt) / MIDDLE_SEC));
+      if (k === k0) continue;
+      obj.userData.openK = k;
+      const e = ease(k);
+      for (const leaf of obj.children) {
+        const s = leaf.userData.slide;
+        if (s) leaf.position.x = s.x + s.shift * e;
+      }
+    }
+  }
+
+  /**
+   * 방문(현관문 빼고 plan.doors 전부 — 여닫이·양여닫이·미닫이·미서기·중문): 둘러보기는 닫힌 채 시작하고,
+   * 문 틈(문 폭 선분)에서 ROOM_DOOR_NEAR 안에 들어오면 열고 ROOM_DOOR_FAR보다 멀어지면 닫는다.
+   * 다 열리면 view.poseDoor가 문짝을 형태만 보이게 한다. 문짝은 길 찾기 장애물이 아니라 닫혀 있어도 지나갈 수 있다.
+   */
+  updateRoomDoors(dt) {
+    for (const c of this.view.roomDoors || []) {
+      const dx = this.pos.x - c.mid.x, dy = this.pos.y - c.mid.y;
+      const along = Math.max(0, Math.abs(dx * c.u.x + dy * c.u.y) - c.half), across = dx * c.u.y - dy * c.u.x;
+      const d = Math.hypot(along, across);
+      if (d < ROOM_DOOR_NEAR) c.want = true;
+      else if (d > ROOM_DOOR_FAR) c.want = false;
+      const k = Math.max(0, Math.min(1, c.k + (c.want ? dt : -dt) / ROOM_DOOR_SEC));
+      if (k !== c.k) this.view.poseDoor(c, k, ease(k));
+    }
+  }
+
+  /**
+   * 집 안에 들어오면 현관문 문짝을 형태만 보이게 해 문 너머가 보이도록 한다(방문은 updateRoomDoors가 다 열렸을 때만).
    * 밖은 집 바깥 칸(this.isOutside)과 현관문 문턱(현관문 줄에서 안쪽 30cm까지, 문 폭 안)만 친다.
    * 현관문 줄만 보면 그보다 바깥쪽에 있는 방(A1-real·A2-real 실외기실·발코니 등)에 가까이 갈 때 밖으로 잘못 보고 투명이 풀린다.
    */
@@ -494,7 +545,6 @@ export class Tour {
     const inside = !((this.isOutside?.(this.pos) ?? out >= -300) || (out >= -300 && out <= e.t && side <= half + 100));
     if (inside === this.ghosted) return;
     this.ghosted = inside;
-    this.view.setDoorsGhost(inside);
     setGhost(this.pivot, inside);
   }
 
@@ -503,6 +553,11 @@ export class Tour {
     if (!s) { this.finish(); return; }
     s.elapsed = (s.elapsed || 0) + dt;
     if (s.type === 'wait') {
+      if (s.elapsed >= s.t) this.nextStep();
+    } else if (s.type === 'turn') {   // hold초 그대로 있다가 남은 시간 동안 to 방향으로 돌아선다
+      if (s.start === undefined) s.start = this.yaw;
+      const k = Math.max(0, Math.min(1, (s.elapsed - (s.hold || 0)) / (s.t - (s.hold || 0))));
+      this.yaw = s.start + angDiff(s.start, s.to) * ease(k);
       if (s.elapsed >= s.t) this.nextStep();
     } else if (s.type === 'door') {
       const k = ease(Math.min(1, s.elapsed / s.t));

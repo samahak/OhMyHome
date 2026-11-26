@@ -6,7 +6,7 @@ import {
   addLayout, switchLayout, renameLayout, deleteLayout, currentLayout, layoutFurniture, setLayoutLocked, furnitureLocked, setLockedHandler,
 } from './store.js';
 import * as G from './geometry.js';
-import { CATALOG, SHAPES, SIZE_PRESETS, L_COUNTER, lCounterDepth, lLegDepth, PLANTS, plantOf, WARDROBE_STYLES, wardrobeStyle, MIX_PARTS, mixStyles, STOOL, ROD_DRAPES, ROD_SPAN, rodDrape, iconFor, windowDefaults, DOOR } from './catalog.js';
+import { CATALOG, SHAPES, SIZE_PRESETS, L_COUNTER, lCounterDepth, lLegDepth, PLANTS, plantOf, WARDROBE_STYLES, wardrobeStyle, MIX_PARTS, mixStyles, STOOL, BED_NOHEAD, ROD_DRAPES, ROD_SPAN, rodDrape, MIDDLE_DOOR_STYLES, middleDoorStyle, iconFor, windowDefaults, DOOR } from './catalog.js';
 import { PlanEditor, fmtMM, isTyping } from './plan2d.js';
 import { View3D, SHOTS } from './view3d.js';
 import { makePdf, dataURLBytes } from './pdf.js';
@@ -774,11 +774,18 @@ function renderProps() {
       <div class="btns preset-btns">${Object.entries(PLANTS).map(([k, v]) => `<button data-plant="${k}">${v.label}</button>`).join('')}</div>` : ''}
       ${obj.type === 'chair' ? `
       <label class="check" title="등받이 없이 엉덩이만 앉는 의자(스툴)로 그립니다 — 높이가 앉는 면 높이가 되고, 책상·식탁 밑으로 통째로 들어갈 수 있습니다"><input type="checkbox" data-f="stool"> 등받이 없음 (엉덩이만 앉는 스툴)</label>` : ''}
+      ${obj.type === 'bed' ? `
+      <label class="check" title="머리판(헤드) 없이 프레임 + 매트리스만 — 높이가 매트리스 윗면이 되고, 가로·깊이(세로 길이)는 그대로입니다"><input type="checkbox" data-f="noHead"> 무헤드 (머리판 없음)</label>` : ''}
       ${obj.type === 'water_purifier' ? '<p class="hint" data-v="purifier"></p>' : ''}
       ${obj.type === 'curtain_rod' ? `
       <label class="field"><span>커튼</span><select data-f="drape">${Object.entries(ROD_DRAPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       <label class="check" title="봉 방향 양쪽 벽까지 길이를 늘 맞춥니다 — 끌거나 돌리면 그 자리 벽 사이로 바로 늘고 줄어듭니다. 가로를 직접 고치면 꺼집니다"><input type="checkbox" data-f="fitWalls"> ↔ 벽 사이에 자동으로 맞춤</label>
       <p class="hint" data-v="rod"></p>` : ''}
+      ${obj.type === 'middle_door' ? `
+      <label class="field"><span>중문 방식</span><select data-f="mstyle">${Object.entries(MIDDLE_DOOR_STYLES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
+      <div class="field"><span>열리는 쪽</span><b data-v="mside"></b></div>
+      <div class="btns"><button data-act="mirror">⇋ 좌우 반전</button></div>
+      <p class="hint">🚪 원슬라이딩은 큰 유리 한 짝이 벽을 따라 옆으로 밀리고(열 때 옆 벽에 문 폭만큼 자리가 필요합니다), 2연동·3연동은 두·세 짝이 레일에서 함께 움직여 한쪽으로 겹쳐 모입니다. 방식을 바꾸면 레일 수에 맞춰 문틀 깊이가 바뀝니다. ⇋ 좌우 반전으로 열리는 쪽(2D 화살표)과 손잡이 자리를 바꿉니다. 색상은 문틀 색이고, 둘러보기에서는 열고 지나갑니다.</p>` : ''}
       ${obj.type === 'wardrobe' ? `
       <label class="field"><span>옷장 모양</span><select data-f="wstyle">${Object.entries(WARDROBE_STYLES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
       ${obj.wstyle === 'mix' ? mixStyles(obj).map((_, i, all) => `
@@ -907,6 +914,7 @@ function refreshProps() {
     if (k === 'mdepth') return Math.round(depthFromEntrance(obj, state.plan.entrance) ?? 0);
     if (k === 'plant') return plantOf(obj);
     if (k === 'wstyle') return wardrobeStyle(obj);
+    if (k === 'mstyle') return middleDoorStyle(obj);
     if (k === 'drape') return rodDrape(obj);
     if (k === 'fitWalls') return !obj.manualW;
     if (k.startsWith('mix-')) return mixStyles(obj)[+k.slice(4)];
@@ -936,6 +944,8 @@ function refreshProps() {
         : `🪝 봉 방향 양쪽에 ${fmtMM(ROD_SPAN.min)}~${fmtMM(ROD_SPAN.max)}mm 안의 벽이 없어 길이를 그대로 둡니다. 벽과 벽 사이로 끌어 놓거나 ⟳ 90°로 방향을 바꿔 보세요.`;
     const lside = el.querySelector('[data-v=lside]');
     if (lside) lside.textContent = obj.mirror ? '왼쪽 (앞에서 볼 때)' : '오른쪽 (앞에서 볼 때)';
+    const mside = el.querySelector('[data-v=mside]');   // 중문: 앞에서 볼 때 왼쪽으로 열리고, 좌우 반전이면 오른쪽
+    if (mside) mside.textContent = obj.mirror ? '오른쪽 (앞에서 볼 때)' : '왼쪽 (앞에서 볼 때)';
   }
   if (sel.kind === 'door') {
     const w = el.querySelector('[data-v=dwidth]');
@@ -990,6 +1000,7 @@ function applyProp(inp) {
     return;
   }
   if (k === 'stool') { applyStool(obj, v); return; }
+  if (k === 'noHead') { applyNoHead(obj, v); return; }
   if (k === 'drape') {   // 커튼 봉의 커튼 — 기본(양옆으로 걷음)은 키를 남기지 않는다
     checkpoint();
     if (v === 'open' || !ROD_DRAPES[v]) delete obj.drape; else obj.drape = v;
@@ -1008,6 +1019,7 @@ function applyProp(inp) {
     emit('furniture');
     return;
   }
+  if (k === 'mstyle') { applyMiddleStyle(obj, v); return; }
   if (k === 'wstyle') {   // 기본(통)은 키를 남기지 않는다
     checkpoint();
     if (v === 'tall' || !WARDROBE_STYLES[v]) delete obj.wstyle; else obj.wstyle = v;
@@ -1138,6 +1150,29 @@ function applyStool(obj, on) {
 }
 
 /**
+ * 침대 무헤드(머리판 없음)를 켜고 끈다: 켜면 높이를 매트리스 윗면(BED_NOHEAD.h, 그보다 낮으면 그대로)으로 맞추고
+ * 이름이 '…침대'면 앞에 '무헤드 '를 붙인다. 끄면 이름을 되돌리고, 높이는 같은 가로의 침대 카드 높이로 맞춘다.
+ * 가로·깊이(세로 길이)는 사용자가 정한 값이라 건드리지 않는다.
+ */
+function applyNoHead(obj, on) {
+  if (!!obj.noHead === !!on) return;
+  checkpoint();
+  if (on) {
+    obj.noHead = true;
+    obj.h = Math.min(obj.h, BED_NOHEAD.h);
+    if (/침대$/.test(obj.name) && !obj.name.startsWith('무헤드 ')) obj.name = `무헤드 ${obj.name}`;
+  } else {
+    delete obj.noHead;
+    const beds = CATALOG.filter((c) => c.type === 'bed');
+    const card = beds.reduce((a, c) => (Math.abs(c.w - obj.w) < Math.abs(a.w - obj.w) ? c : a), beds[0]);
+    if (obj.h <= BED_NOHEAD.h) obj.h = card.h;
+    obj.name = obj.name.replace(/^무헤드 /, '');
+  }
+  emit('furniture');
+  status(on ? `머리판을 뺐습니다: 높이 ${fmtMM(obj.h)}mm(매트리스 윗면). 크기 ${fmtMM(obj.w)} × ${fmtMM(obj.d)}mm는 그대로입니다.` : `머리판을 달았습니다: 높이 ${fmtMM(obj.h)}mm.`);
+}
+
+/**
  * 식물 종류를 바꾼다: 크기를 그 종류의 기본값으로 맞추고, 이름이 종류 이름(또는 '식물')이었으면 이름도 바꾼다.
  * 자리·화분 색·모델명·가격은 그대로 둔다.
  */
@@ -1150,6 +1185,20 @@ function applyPlant(obj, key) {
   if (named) obj.name = p.label;
   emit('furniture');
   status(`${p.label}(으)로 바꿨습니다: ${fmtMM(p.w)} × ${fmtMM(p.d)} × ${fmtMM(p.h)} mm. 크기는 속성에서 고칠 수 있고, 색상은 화분 색입니다.`);
+}
+
+/**
+ * 중문 방식(원슬라이딩·2연동·3연동)을 바꾼다: 문틀 깊이를 그 방식 기본값(레일 수)으로 맞춘다. 이름은 그대로('중문').
+ * 기본(원슬라이딩)은 키를 남기지 않는다. 폭·높이·자리·색·가격·좌우 반전은 그대로 둔다.
+ */
+function applyMiddleStyle(obj, key) {
+  const m = MIDDLE_DOOR_STYLES[key];
+  if (!obj || obj.type !== 'middle_door' || !m) return;
+  checkpoint();
+  if (key === 'one') delete obj.mstyle; else obj.mstyle = key;
+  obj.d = m.d;
+  emit('furniture');
+  status(`중문을 ${m.label.replace(/ \(.*/, '')}(으)로 바꿨습니다: 유리 ${m.panels}짝, 문틀 깊이 ${fmtMM(m.d)}mm.`);
 }
 
 /** TV 인치·소파 인원처럼 숫자 하나로 크기를 정한다 (catalog.SIZE_PRESETS) */
@@ -1224,7 +1273,8 @@ function propAction(act) {
     checkpoint();
     obj.mirror = !obj.mirror;
     emit('furniture');
-    status(`꺾인 쪽을 ${obj.mirror ? '왼쪽' : '오른쪽'}으로 바꿨습니다.`);
+    status(obj.type === 'middle_door' ? `중문이 ${obj.mirror ? '오른쪽' : '왼쪽'}으로 열리게 바꿨습니다(앞에서 볼 때).`
+      : `꺾인 쪽을 ${obj.mirror ? '왼쪽' : '오른쪽'}으로 바꿨습니다.`);
   }
   if (act === 'snap') {
     const r = G.snapToWall(obj, state.plan.walls);
