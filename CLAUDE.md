@@ -351,9 +351,13 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
 - **붙박이장/옷장(`wardrobe`)**: 모양은 `f.wstyle`(`catalog.WARDROBE_STYLES` 키 — `split` 상하 분리형, `drawer2`·`drawer3` 아래 서랍, 없으면 통 `tall`
   — `wardrobeStyle()`), `f.noDoor`면 문짝 없이 옆판·칸막이·뒤판 + 선반·옷걸이 봉·걸린 옷(오픈형, 서랍은 그대로).
   `mix` 믹스장은 가로를 `catalog.mixCount(w)`(약 900mm, 두 칸 이상) 칸으로 나눠 칸마다 `MIX_PARTS` 모양 — 칸별 모양은 `f.mix`(왼쪽부터, `mixStyles(f)`가
-  모자란 칸을 기본 차례로 채운다). 3D는 칸마다 `closedSection`/`openSection`, 속성은 칸별 `mix-i` 선택(가로·모양을 바꾸면 `renderProps`).
+  모자란 칸을 기본 차례로 채운다). 3D는 문 있는 장이면 `closedWardrobe`(몸통 + 칸마다 서랍 + 여닫이 문짝), 오픈형이면 칸마다 `openSection`, 속성은 칸별 `mix-i` 선택(가로·모양을 바꾸면 `renderProps`).
   `fridge` 냉장고장은 `fridgeCabinet()` — 옆판 + 위 장(300~600mm, 냉장고 자리 1.89m — A1-real 실측)만, 아래는 바닥판·걸레받이·뒤판 없이 바닥까지 트인다.
   기본값(통·문 있음)은 키를 남기지 않는다.
+  문 있는 장(냉장고장 위 장 포함)의 여닫이 문짝 자리는 `catalog.wardrobeLeaves(f)`(칸마다 약 `WARDROBE_LEAF.w` 550mm 짝, 두 짝씩 마주 보고 열림 — 경첩 x·칸 번호) 하나를
+  2D 예상 문 열림(`editor.drawWardrobeSwing` — 앞면 경첩에서 90° 연 문짝 선 + 점선 호, 방문 기호를 연하게)과 3D(`models3d.wardrobeLeaf` — 경첩 축 그룹, `userData.swing` = 다 열린 각)가 함께 쓴다.
+  3D 안(선반·옷걸이 봉·옷 — `openSection(…, skipDrawers)`)은 `userData.inside` 그룹으로 숨겨 두고, 둘러보기 중 앞면 1.2m 안에 들면 `Tour.updateWardrobeDoors`가
+  문짝을 열고 안을 보인다(1.8m 넘게 멀어지면 닫는다, 장 뒤에서는 열지 않는다). 편집 3D는 늘 닫힌 채다.
 - **정수기(`water_purifier`)**: 놓인 자리를 따른다 — `store.emit()`이 'furniture' 이벤트마다 `settlePurifiers()`를 불러, 가운데가 주방 싱크대
   바닥 모양 안이면(`G.counterUnder`) 소형(`catalog.PURIFIER.small`, `elev` = 싱크대 elev + `COUNTER_TOP`, 싱크대 rot, `f.onCounter = true`),
   아니면 바닥의 대형으로 바꾼다. 크기·띄움은 대형↔소형이 바뀔 때만, 이름은 기본 이름('정수기'·'대형 정수기'·'소형 정수기')일 때만 맞춘다.
@@ -375,7 +379,15 @@ ui.selection    { kind: 'furniture'|'wall'|'room'|'window', id, ids? } | null   
   문짝 자리는 `catalog.middleDoorPanels(f)`(레일마다 깊이를 나눠 이웃 짝과 `MIDDLE_LEAF.lap`씩 겹친 닫힌 자리, 미는 끝 짝 `lead`, 열리는 쪽 `open`) 하나를 2D(`editor.drawMiddleDoorPanels` — 양옆 문틀 + 가는 문짝 + 앞쪽 열리는 쪽 화살표)와
   3D(`models3d.middleDoor` — `buildGlassLeaf`에 문틀 색, 손잡이는 lead 짝에만)가 함께 쓴다. 색상은 문틀 색이라 2D 바닥은 유리색으로 칠한다. 둘러보기 길(`walkGrid` `PASS_THROUGH`)은 막지 않고,
   둘러보기 중 문 앞뒤 1.5m 안에 들면 `Tour.updateMiddleDoors`가 짝마다 `shift`(원슬라이딩은 문짝 폭, 연동은 열리는 쪽 끝 짝 위로 모임)만큼 `leaf.userData.slide`를 밀어 열고(`MIDDLE_SEC`), 멀어지면 닫는다.
-- **무헤드 침대(`bed` + `f.noHead`)**: 머리판 없이 프레임 + 매트리스. 속성 '무헤드'(`applyNoHead`)를 켜면 높이를 `catalog.BED_NOHEAD.h`(480) 이하로 맞추고 이름 '…침대' 앞에 '무헤드 '를 붙인다. **가로·깊이는 건드리지 않는다**(사용자가 정한 세로 길이 — 3D는 머리판 자리까지 매트리스를 늘린다). 끄면 이름을 되돌리고 높이는 가로가 가장 가까운 침대 카드 높이로.
+- **무헤드 침대(`bed` + `f.noHead`)**: 머리판 없이 프레임 + 매트리스. 속성 '무헤드'(`applyNoHead`)를 켜면 높이를 `catalog.BED_NOHEAD.h`(480) 이하로 맞추고 이름 '…침대' 앞에 '무헤드 '를 붙인다. **가로·깊이는 건드리지 않는다**(사용자가 정한 세로 길이 — 3D는 머리판 자리까지 매트리스를 늘린다). 끄면 이름을 되돌리고 높이는 그 침대 크기(`bedSizeOf`, 직접 정한 크기면 가로가 가장 가까운 `BED_SIZES`)의 머리판 높이로.
+- **침대 크기(`bed` + `f.bedSize`)**: 샘플 가구에는 '침대' 한 장(퀸)만 두고, 크기는 속성 '침대 크기'(select + 빠른 버튼 `data-bedsize`, `applyBedSize`)로 고른다 —
+  `catalog.BED_SIZES`(싱글·슈퍼싱글·퀸·킹, w·d·머리판 높이 h). 바꾸면 가로·깊이(무헤드가 아니면 높이도)를 맞추고, 이름이 `BED_NAME`('퀸 침대'·'무헤드 퀸 침대') 꼴이면 이름도 바꾼다.
+  가로·깊이를 직접 고치면 `f.bedSize`를 지우고, 화면은 `bedSizeOf()`(크기가 같은 것, 없으면 'custom' — '직접 정한 크기')를 보인다.
+- **침대 매트리스 숨기기·수납 침대**: `f.noMattress`면 매트리스·베개·이불 없이 프레임만. `f.storage`(속성 '서랍 구성', `applyBedStorage`)면 프레임을 `catalog.BED_STORAGE.frame`(340)으로 높이고
+  머리판 아래 끝~발끝을 반으로 나눠 머리 쪽 · 발 쪽 반마다 `bunker`(벙커형 — 큰 한 칸) · `drawer`(서랍형 — 2단)를 단다(`f.storeParts` = [머리 쪽, 발 쪽], 없으면 기본 벙커 · 서랍 — `bedStoreParts()`).
+  서랍은 앞(발 쪽)에서 볼 때 오른쪽(+x) 옆면에서 나오고 `f.mirror`(⇋ 좌우 반전)면 왼쪽. 칸 자리 `catalog.bedStorage(f)`(로컬 mm `mods[{ kind, y0, y1, pull }]`, `side`) 하나를
+  2D(`editor.drawBedStorage` — 옆면 앞판 선 + 다 뺐을 때 자리 점선 사각형, 벙커는 깊게 + '벙커'·'서랍' 글자)와 3D(`models3d.bedDrawers` — 홈 판 + 앞판 + 손잡이)가 함께 쓴다.
+  무헤드 수납 침대의 높이는 `BED_STORAGE.h`(560 — 프레임 + 매트리스)로 맞춘다. 서랍을 뺀 자리는 겹침 판정에 넣지 않는다.
 - **스툴(`chair` + `f.stool`)**: 등받이 없는 의자. 높이 H가 곧 앉는 면이라 `chairUnderDesk`는 앉는 면을 H로 보고(책상 밑에 통째로 들어간다),
   속성 '등받이 없음'을 켜고 끌면(`applyStool`) 높이·기본 크기(`catalog.STOOL` ↔ 의자 카드)와 이름('의자'↔'스툴')을 함께 맞춘다.
 - 거울은 비출 환경맵이 없어 금속성을 높이면 검게 나온다. `MIRROR()`(밝은 회청색, 낮은 금속성)를 쓴다.

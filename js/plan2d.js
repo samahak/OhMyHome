@@ -5,7 +5,7 @@ import {
   selectFurniture, selectedFurnitureIds, isFurnitureSelected, toggleFurnitureSelection, beginFurnitureDrag, dragFurnitureTo, furnitureLocked,
 } from './store.js';
 import * as G from './geometry.js';
-import { windowDefaults, middleDoorPanels, MIDDLE_LEAF } from './catalog.js';
+import { windowDefaults, middleDoorPanels, MIDDLE_LEAF, wardrobeLeaves, WARDROBE_LEAF, bedStorage, BED_STORAGE } from './catalog.js';
 import { doorGeometry, slidingPanels, doorStyle, isHinged, swingLeaves, moveDoorAlong, SLIDE } from './doors.js';
 
 export const ROOM_COLORS = ['#f6c48b', '#9fd3c7', '#b5c7f2', '#f2a9b5', '#c9e29b', '#d7b8f0', '#f5dd8b'];
@@ -838,6 +838,8 @@ export class PlanEditor {
       G.furnitureFront(f).forEach((q, i) => { const s = this.toScr(q); i ? c.lineTo(s.x, s.y) : c.moveTo(s.x, s.y); });
       c.stroke();
       c.setLineDash([]);
+      if (f.type === 'wardrobe') this.drawWardrobeSwing(f, selected, off);
+      if (f.type === 'bed') this.drawBedStorage(f, selected, off);
     }
 
     // 이름은 첫 조각 가운데에 쓴다 (보통 가구는 전체, ㄱ자는 뒤쪽 가로 — 전체 가운데는 비어 있는 안쪽 모서리다)
@@ -862,6 +864,69 @@ export class PlanEditor {
       }
       if (tag) this.customTag(ct.x, ct.y + 9 + 7, off);
     }
+  }
+
+  /** 붙박이장 예상 문 열림: 문짝마다(catalog.wardrobeLeaves) 앞면 경첩에서 90° 열린 문짝 선 + 닫힌 자리까지 점선 호 (방문 기호와 같은 꼴, 연하게) */
+  drawWardrobeSwing(f, selected, off) {
+    const leaves = wardrobeLeaves(f);
+    if (!leaves.length) return;
+    const c = this.ctx, y = f.d / 2, a = (WARDROBE_LEAF.open * Math.PI) / 180;
+    const at = (x, yy) => { const p = G.rotatePt(x, yy, f.rot * G.DEG); return this.toScr({ x: f.x + p.x, y: f.y + p.y }); };
+    c.save();
+    c.strokeStyle = selected ? '#2f6fed' : off ? 'rgba(139,94,52,.3)' : 'rgba(139,94,52,.7)';
+    for (const l of leaves) {
+      const w = l.x1 - l.x0, dir = l.hinge === l.x0 ? 1 : -1;
+      c.lineWidth = 1;
+      c.setLineDash([4, 3]);
+      c.beginPath();
+      for (let i = 0; i <= 18; i++) {
+        const t = (a * i) / 18, s = at(l.hinge + dir * w * Math.cos(t), y + w * Math.sin(t));
+        i ? c.lineTo(s.x, s.y) : c.moveTo(s.x, s.y);
+      }
+      c.stroke();
+      c.setLineDash([]);
+      c.lineWidth = selected ? 2 : 1.5;
+      const h = at(l.hinge, y), tip = at(l.hinge + dir * w * Math.cos(a), y + w * Math.sin(a));
+      c.beginPath(); c.moveTo(h.x, h.y); c.lineTo(tip.x, tip.y); c.stroke();
+    }
+    c.restore();
+  }
+
+  /**
+   * 수납 침대 서랍(catalog.bedStorage): 서랍 나오는 옆면을 머리 쪽 반 · 발 쪽 반으로 나눈 눈금 + 칸마다 다 뺐을 때 자리(점선 사각형, 벙커형은 깊게)와
+   * '벙커'·'서랍' 글자. 붙박이장 예상 문 열림처럼 연하게 그려 옆에 비울 자리를 보인다.
+   */
+  drawBedStorage(f, selected, off) {
+    const st = bedStorage(f);
+    if (!st) return;
+    const c = this.ctx, x = (st.side * f.w) / 2;
+    const at = (lx, ly) => { const p = G.rotatePt(lx, ly, f.rot * G.DEG); return this.toScr({ x: f.x + p.x, y: f.y + p.y }); };
+    const ink = selected ? '#2f6fed' : off ? 'rgba(139,94,52,.3)' : 'rgba(139,94,52,.7)';
+    c.save();
+    c.strokeStyle = ink;
+    for (const m of st.mods) {
+      const ins = 20, a = m.y0 + ins, b = m.y1 - ins, out = x + st.side * m.pull;
+      c.lineWidth = 1.5;   // 옆면 서랍 앞판 자리
+      c.beginPath();
+      const p0 = at(x - st.side * 40, a), p1 = at(x - st.side * 40, b);
+      c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y);
+      c.stroke();
+      c.lineWidth = 1;     // 다 뺐을 때 자리
+      c.setLineDash([4, 3]);
+      c.beginPath();
+      [[x, a], [out, a], [out, b], [x, b]].forEach(([lx, ly], i) => { const q = at(lx, ly); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); });
+      c.stroke();
+      c.setLineDash([]);
+      const mid = at((x + out) / 2, (a + b) / 2);
+      if (Math.min(m.pull, b - a) * this.view.s > 26) {
+        c.fillStyle = ink;
+        c.font = '600 10px sans-serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(BED_STORAGE.parts[m.kind].short, mid.x, mid.y);
+      }
+    }
+    c.restore();
   }
 
   /** 중문 가구: 양옆 문틀(칠한 칸)과 레일마다 닫힌 유리 문짝(가는 사각형) — 원슬라이딩 한 짝 · 2연동 · 3연동(catalog.middleDoorPanels)

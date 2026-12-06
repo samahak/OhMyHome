@@ -6,7 +6,7 @@ import {
   addLayout, switchLayout, renameLayout, deleteLayout, currentLayout, layoutFurniture, setLayoutLocked, furnitureLocked, setLockedHandler,
 } from './store.js';
 import * as G from './geometry.js';
-import { CATALOG, SHAPES, SIZE_PRESETS, L_COUNTER, lCounterDepth, lLegDepth, PLANTS, plantOf, WARDROBE_STYLES, wardrobeStyle, MIX_PARTS, mixStyles, STOOL, BED_NOHEAD, ROD_DRAPES, ROD_SPAN, rodDrape, MIDDLE_DOOR_STYLES, middleDoorStyle, iconFor, windowDefaults, DOOR } from './catalog.js';
+import { CATALOG, SHAPES, SIZE_PRESETS, L_COUNTER, lCounterDepth, lLegDepth, PLANTS, plantOf, WARDROBE_STYLES, wardrobeStyle, MIX_PARTS, mixStyles, STOOL, BED_NOHEAD, BED_STORAGE, bedStoreParts, BED_SIZES, bedSizeOf, BED_NAME, ROD_DRAPES, ROD_SPAN, rodDrape, MIDDLE_DOOR_STYLES, middleDoorStyle, iconFor, windowDefaults, DOOR } from './catalog.js';
 import { PlanEditor, fmtMM, isTyping } from './plan2d.js';
 import { View3D, SHOTS } from './view3d.js';
 import { makePdf, dataURLBytes } from './pdf.js';
@@ -470,6 +470,7 @@ function addFurniture(def, extra = {}) {
   const preset = SIZE_PRESETS[def.type];
   if (preset && def[preset.key]) f[preset.key] = def[preset.key];
   if (def.plant) f.plant = def.plant;
+  if (def.bedSize) f.bedSize = def.bedSize;
   if (def.stool) f.stool = true;
   state.furniture.push(f);
   emit('furniture');
@@ -483,10 +484,11 @@ function renderCatalog() {
     const p = SIZE_PRESETS[c.type];
     const v = p && c[p.key];
     const plant = c.type === 'plant';   // 식물은 놓은 뒤 종류를 고른다
+    const bed = c.type === 'bed' && BED_SIZES[c.bedSize];   // 침대는 놓은 뒤 크기를 고른다
     return `
     <button class="cat-item" data-i="${i}" title="${esc(c.name)} ${c.w}×${c.d}×${c.h}mm">
-      <span class="ico">${c.icon}</span><span class="nm">${v ? p.card : plant ? '식물' : esc(c.name)}</span>
-      <span class="sz">${v ? `${v}${p.unitText} · ${p.pick}` : plant ? `${esc(c.name)} · 종류 선택` : `${c.w}×${c.d}`}</span>
+      <span class="ico">${c.icon}</span><span class="nm">${v ? p.card : plant ? '식물' : bed ? '침대' : esc(c.name)}</span>
+      <span class="sz">${v ? `${v}${p.unitText} · ${p.pick}` : plant ? `${esc(c.name)} · 종류 선택` : bed ? `${bed.label} · 크기 선택` : `${c.w}×${c.d}`}</span>
     </button>`;
   }).join('');
   $('catalog').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => addFurniture(CATALOG[+b.dataset.i])));
@@ -775,7 +777,16 @@ function renderProps() {
       ${obj.type === 'chair' ? `
       <label class="check" title="등받이 없이 엉덩이만 앉는 의자(스툴)로 그립니다 — 높이가 앉는 면 높이가 되고, 책상·식탁 밑으로 통째로 들어갈 수 있습니다"><input type="checkbox" data-f="stool"> 등받이 없음 (엉덩이만 앉는 스툴)</label>` : ''}
       ${obj.type === 'bed' ? `
-      <label class="check" title="머리판(헤드) 없이 프레임 + 매트리스만 — 높이가 매트리스 윗면이 되고, 가로·깊이(세로 길이)는 그대로입니다"><input type="checkbox" data-f="noHead"> 무헤드 (머리판 없음)</label>` : ''}
+      <label class="field"><span>침대 크기</span><select data-f="bedSize">${Object.entries(BED_SIZES).map(([k, v]) => `<option value="${k}">${v.label} (${fmtMM(v.w)}×${fmtMM(v.d)})</option>`).join('')}<option value="custom" disabled>직접 정한 크기</option></select></label>
+      <div class="btns preset-btns">${Object.entries(BED_SIZES).map(([k, v]) => `<button data-bedsize="${k}">${v.label}</button>`).join('')}</div>
+      <label class="check" title="머리판(헤드) 없이 프레임 + 매트리스만 — 높이가 매트리스 윗면이 되고, 가로·깊이(세로 길이)는 그대로입니다"><input type="checkbox" data-f="noHead"> 무헤드 (머리판 없음)</label>
+      <label class="check" title="매트리스·베개·이불 없이 침대 프레임만 그립니다 — 프레임만 사거나 매트리스를 따로 고를 때"><input type="checkbox" data-f="noMattress"> 매트리스 안 보이기 (프레임만)</label>
+      <label class="check" title="프레임 옆면에 서랍을 단 수납 침대 — 세로(길이)를 반으로 나눠 머리 쪽 · 발 쪽 반마다 벙커형 · 서랍형을 고릅니다"><input type="checkbox" data-f="storage"> 서랍 구성 (수납 침대)</label>
+      ${obj.storage ? ['머리 쪽 반', '발 쪽 반'].map((t, i) => `
+      <label class="field indent"><span>${t}</span><select data-f="store-${i}">${Object.entries(BED_STORAGE.parts).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>`).join('') + `
+      <div class="field indent"><span>서랍 나오는 쪽</span><b data-v="bside"></b></div>
+      <div class="btns"><button data-act="mirror">⇋ 좌우 반전</button></div>
+      <p class="hint">🗄️ 침대 세로를 반으로 나눠 머리 쪽 · 발 쪽에 벙커형(깊고 큰 서랍 한 칸) 또는 서랍형(2단 서랍)을 넣습니다. 기본은 벙커 1 · 서랍 1입니다. 2D 점선 칸은 서랍을 다 뺐을 때 자리라 그쪽 옆을 비워 두세요. ⇋ 좌우 반전으로 서랍이 나오는 쪽을 바꿉니다.</p>` : ''}` : ''}
       ${obj.type === 'water_purifier' ? '<p class="hint" data-v="purifier"></p>' : ''}
       ${obj.type === 'curtain_rod' ? `
       <label class="field"><span>커튼</span><select data-f="drape">${Object.entries(ROD_DRAPES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}</select></label>
@@ -881,6 +892,7 @@ function renderProps() {
   el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => propAction(b.dataset.act)));
   el.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => applyPreset(findSelected(), +b.dataset.preset)));
   el.querySelectorAll('[data-plant]').forEach((b) => b.addEventListener('click', () => applyPlant(findSelected(), b.dataset.plant)));
+  el.querySelectorAll('[data-bedsize]').forEach((b) => b.addEventListener('click', () => applyBedSize(findSelected(), b.dataset.bedsize)));
   el.querySelectorAll('[data-preset-win]').forEach((b) => b.addEventListener('click', () => {
     const w = findSelected();
     if (!w) return;
@@ -913,11 +925,13 @@ function refreshProps() {
     if (k === 'legD') return lLegDepth(obj);
     if (k === 'mdepth') return Math.round(depthFromEntrance(obj, state.plan.entrance) ?? 0);
     if (k === 'plant') return plantOf(obj);
+    if (k === 'bedSize') return bedSizeOf(obj);
     if (k === 'wstyle') return wardrobeStyle(obj);
     if (k === 'mstyle') return middleDoorStyle(obj);
     if (k === 'drape') return rodDrape(obj);
     if (k === 'fitWalls') return !obj.manualW;
     if (k.startsWith('mix-')) return mixStyles(obj)[+k.slice(4)];
+    if (k.startsWith('store-')) return bedStoreParts(obj)[+k.slice(6)];
     if (k === 'price') return obj.price != null ? obj.price.toLocaleString('ko-KR') : '';
     const p = SIZE_PRESETS[obj.type];
     if (p && k === p.key) return obj[k] ?? p.guess(obj);
@@ -934,6 +948,7 @@ function refreshProps() {
     const cur = p && (obj[p.key] ?? p.guess(obj));
     el.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', +b.dataset.preset === cur));
     el.querySelectorAll('[data-plant]').forEach((b) => b.classList.toggle('active', b.dataset.plant === plantOf(obj)));
+    el.querySelectorAll('[data-bedsize]').forEach((b) => b.classList.toggle('active', b.dataset.bedsize === bedSizeOf(obj)));
     const pur = el.querySelector('[data-v=purifier]');   // 정수기는 놓인 자리에 따라 대형↔소형이 바뀐다(store.settlePurifiers)
     if (pur) pur.textContent = obj.onCounter
       ? '💧 주방 싱크대 위에 올린 소형 정수기입니다. 싱크대 밖 바닥으로 옮기면 대형(스탠드형)으로 바뀝니다.'
@@ -944,6 +959,8 @@ function refreshProps() {
         : `🪝 봉 방향 양쪽에 ${fmtMM(ROD_SPAN.min)}~${fmtMM(ROD_SPAN.max)}mm 안의 벽이 없어 길이를 그대로 둡니다. 벽과 벽 사이로 끌어 놓거나 ⟳ 90°로 방향을 바꿔 보세요.`;
     const lside = el.querySelector('[data-v=lside]');
     if (lside) lside.textContent = obj.mirror ? '왼쪽 (앞에서 볼 때)' : '오른쪽 (앞에서 볼 때)';
+    const bside = el.querySelector('[data-v=bside]');   // 수납 침대: 앞(발 쪽)에서 볼 때 오른쪽, 좌우 반전이면 왼쪽
+    if (bside) bside.textContent = obj.mirror ? '왼쪽 (발 쪽에서 볼 때)' : '오른쪽 (발 쪽에서 볼 때)';
     const mside = el.querySelector('[data-v=mside]');   // 중문: 앞에서 볼 때 왼쪽으로 열리고, 좌우 반전이면 오른쪽
     if (mside) mside.textContent = obj.mirror ? '오른쪽 (앞에서 볼 때)' : '왼쪽 (앞에서 볼 때)';
   }
@@ -978,6 +995,7 @@ function applyProp(inp) {
   let v = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? +inp.value : inp.value;
   if (inp.type === 'number' && !isFinite(v)) return;
   if (k === 'plant') { applyPlant(obj, v); return; }
+  if (k === 'bedSize') { applyBedSize(obj, v); return; }
   if (k === 'mdepth') { moveMiddleDoor(obj, v); return; }
   if (k === 'price') {
     const won = parseWon(v);
@@ -1001,6 +1019,21 @@ function applyProp(inp) {
   }
   if (k === 'stool') { applyStool(obj, v); return; }
   if (k === 'noHead') { applyNoHead(obj, v); return; }
+  if (k === 'noMattress') {
+    checkpoint();
+    if (v) obj.noMattress = true; else delete obj.noMattress;
+    emit('furniture');
+    return;
+  }
+  if (k === 'storage') { applyBedStorage(obj, v); return; }
+  if (k.startsWith('store-')) {   // 수납 침대 반쪽 서랍 모양 — 기본(벙커 · 서랍)이면 키를 남기지 않는다
+    checkpoint();
+    const parts = bedStoreParts(obj);
+    parts[+k.slice(6)] = v;
+    if (parts.join() === bedStoreParts({}).join()) delete obj.storeParts; else obj.storeParts = parts;
+    emit('furniture');
+    return;
+  }
   if (k === 'drape') {   // 커튼 봉의 커튼 — 기본(양옆으로 걷음)은 키를 남기지 않는다
     checkpoint();
     if (v === 'open' || !ROD_DRAPES[v]) delete obj.drape; else obj.drape = v;
@@ -1096,6 +1129,7 @@ function applyProp(inp) {
     obj[k] = v;
     // 크기를 직접 고치면 인치·인원은 지우고, 화면에는 크기로 짐작한 값을 보여 준다
     if (preset?.affects.includes(k)) delete obj[preset.key];
+    if (obj.type === 'bed' && (k === 'w' || k === 'd')) delete obj.bedSize;   // 침대 크기도 같다(화면은 bedSizeOf가 맞는 크기를 찾는다)
     if (obj.type === 'curtain_rod' && k === 'w') obj.manualW = true;   // 봉 길이를 직접 정하면 벽 사이 맞춤을 끈다
   }
   emit(sel.kind === 'furniture' ? 'furniture' : 'plan');
@@ -1150,8 +1184,22 @@ function applyStool(obj, on) {
 }
 
 /**
+ * 침대 서랍 구성(수납 침대)을 켜고 끈다. 프레임이 BED_STORAGE.frame으로 높아지므로 무헤드 침대면 높이(매트리스 윗면)를 함께 맞춘다.
+ * 반쪽 서랍 모양(storeParts)과 나오는 쪽(mirror)은 남겨 두어 다시 켜면 그대로다.
+ */
+function applyBedStorage(obj, on) {
+  if (!!obj.storage === !!on) return;
+  checkpoint();
+  if (on) obj.storage = true; else delete obj.storage;
+  if (obj.noHead) obj.h = on ? Math.max(obj.h, BED_STORAGE.h) : Math.min(obj.h, BED_NOHEAD.h);
+  emit('furniture');
+  renderProps();   // 반쪽 서랍 모양 칸을 보이거나 숨긴다
+  status(on ? '서랍 구성(수납 침대)으로 바꿨습니다: 머리 쪽 · 발 쪽 반마다 벙커형 · 서랍형을 고릅니다. 2D 점선 칸은 서랍을 다 뺐을 때 자리입니다.' : '서랍 구성을 껐습니다.');
+}
+
+/**
  * 침대 무헤드(머리판 없음)를 켜고 끈다: 켜면 높이를 매트리스 윗면(BED_NOHEAD.h, 그보다 낮으면 그대로)으로 맞추고
- * 이름이 '…침대'면 앞에 '무헤드 '를 붙인다. 끄면 이름을 되돌리고, 높이는 같은 가로의 침대 카드 높이로 맞춘다.
+ * 이름이 '…침대'면 앞에 '무헤드 '를 붙인다. 끄면 이름을 되돌리고, 높이는 그 침대 크기(BED_SIZES)의 머리판 높이로 맞춘다.
  * 가로·깊이(세로 길이)는 사용자가 정한 값이라 건드리지 않는다.
  */
 function applyNoHead(obj, on) {
@@ -1159,17 +1207,32 @@ function applyNoHead(obj, on) {
   checkpoint();
   if (on) {
     obj.noHead = true;
-    obj.h = Math.min(obj.h, BED_NOHEAD.h);
+    obj.h = Math.min(obj.h, obj.storage ? BED_STORAGE.h : BED_NOHEAD.h);
     if (/침대$/.test(obj.name) && !obj.name.startsWith('무헤드 ')) obj.name = `무헤드 ${obj.name}`;
   } else {
     delete obj.noHead;
-    const beds = CATALOG.filter((c) => c.type === 'bed');
-    const card = beds.reduce((a, c) => (Math.abs(c.w - obj.w) < Math.abs(a.w - obj.w) ? c : a), beds[0]);
-    if (obj.h <= BED_NOHEAD.h) obj.h = card.h;
+    const sizes = Object.values(BED_SIZES);
+    const card = BED_SIZES[bedSizeOf(obj)] || sizes.reduce((a, c) => (Math.abs(c.w - obj.w) < Math.abs(a.w - obj.w) ? c : a), sizes[0]);
+    if (obj.h <= BED_STORAGE.h) obj.h = card.h;
     obj.name = obj.name.replace(/^무헤드 /, '');
   }
   emit('furniture');
   status(on ? `머리판을 뺐습니다: 높이 ${fmtMM(obj.h)}mm(매트리스 윗면). 크기 ${fmtMM(obj.w)} × ${fmtMM(obj.d)}mm는 그대로입니다.` : `머리판을 달았습니다: 높이 ${fmtMM(obj.h)}mm.`);
+}
+
+/**
+ * 침대 크기(싱글·슈퍼싱글·퀸·킹 — catalog.BED_SIZES)를 바꾼다: 가로·깊이를 그 크기로 맞추고, 높이는 머리판 있는 침대면 그 크기의 머리판 높이,
+ * 무헤드면 매트리스 윗면 그대로. 이름이 크기 이름('퀸 침대' · '무헤드 퀸 침대')이었으면 이름도 바꾼다. 자리·색·옵션·모델명·가격은 그대로 둔다.
+ */
+function applyBedSize(obj, key) {
+  const b = BED_SIZES[key];
+  if (!obj || obj.type !== 'bed' || !b || furnitureLocked()) return;
+  checkpoint();
+  Object.assign(obj, { bedSize: key, w: b.w, d: b.d });
+  if (!obj.noHead) obj.h = b.h;
+  if (BED_NAME.test(obj.name) || obj.name === '침대') obj.name = `${obj.noHead ? '무헤드 ' : ''}${b.label} 침대`;
+  emit('furniture');
+  status(`${b.label} 침대로 바꿨습니다: ${fmtMM(obj.w)} × ${fmtMM(obj.d)} × ${fmtMM(obj.h)} mm. 크기는 가로·깊이 칸에서 직접 고칠 수도 있습니다.`);
 }
 
 /**
@@ -1274,6 +1337,7 @@ function propAction(act) {
     obj.mirror = !obj.mirror;
     emit('furniture');
     status(obj.type === 'middle_door' ? `중문이 ${obj.mirror ? '오른쪽' : '왼쪽'}으로 열리게 바꿨습니다(앞에서 볼 때).`
+      : obj.type === 'bed' ? `서랍이 ${obj.mirror ? '왼쪽' : '오른쪽'}으로 나오게 바꿨습니다(발 쪽에서 볼 때).`
       : `꺾인 쪽을 ${obj.mirror ? '왼쪽' : '오른쪽'}으로 바꿨습니다.`);
   }
   if (act === 'snap') {
