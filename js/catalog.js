@@ -146,6 +146,30 @@ export function mixStyles(f) {
   return Array.from({ length: mixCount(f.w) }, (_, i) => (MIX_PARTS.includes(f.mix?.[i]) ? f.mix[i] : MIX_DEFAULT[i % MIX_DEFAULT.length]));
 }
 
+/** 붙박이장 여닫이 문짝: 한 짝 폭 약 w, 두께 t, 다 열린 각 open(°), 옆판 두께 side (mm) */
+export const WARDROBE_LEAF = { w: 550, t: 20, open: 90, side: 18 };
+/**
+ * 붙박이장(wardrobe) 여닫이 문짝 자리 — 앞에서 볼 때 왼쪽부터, 로컬 mm. [{ x0, x1, hinge, sec }]
+ * hinge는 경첩 쪽 끝 x(x0 또는 x1), sec는 칸 번호(믹스장은 칸마다, 나머지는 한 칸 · 냉장고장은 옆판 안쪽 위 장).
+ * 칸을 약 WARDROBE_LEAF.w 폭 문짝으로 나누고 두 짝씩 마주 보고 열린다(한 짝뿐이면 왼쪽 경첩). 문 없음이면 [].
+ * 2D 예상 문 열림 호(plan2d)와 3D 문짝(models3d)·둘러보기 여닫기(tour)가 함께 쓴다.
+ */
+export function wardrobeLeaves(f) {
+  if (f?.type !== 'wardrobe' || f.noDoor) return [];
+  const st = wardrobeStyle(f), W = f.w, sd = WARDROBE_LEAF.side;
+  const parts = st === 'mix' ? mixStyles(f) : [st];
+  const secs = st === 'fridge' ? [[-W / 2 + sd, W / 2 - sd]] : parts.map((_, i) => [-W / 2 + (W / parts.length) * i, -W / 2 + (W / parts.length) * (i + 1)]);
+  const out = [];
+  secs.forEach(([a, b], sec) => {
+    const n = Math.max(1, Math.round((b - a) / WARDROBE_LEAF.w)), dw = (b - a) / n;
+    for (let i = 0; i < n; i++) {
+      const x0 = a + dw * i, x1 = x0 + dw;
+      out.push({ x0, x1, hinge: n === 1 || i % 2 === 0 ? x0 : x1, sec });
+    }
+  });
+  return out;
+}
+
 /** 주방 싱크대 상판 높이(mm) — 3D 하부장 높이이고, 싱크대 위에 올린 정수기는 이만큼 띄운다 */
 export const COUNTER_TOP = 850;
 /**
@@ -205,6 +229,51 @@ export function middleDoorPanels(f) {
  */
 export const BED_NOHEAD = { h: 480, head: 70 };
 
+/**
+ * 침대 크기 — 샘플 가구의 '침대' 한 장을 놓은 뒤 속성에서 고른다. 가구 항목에는 f.bedSize(키)로 남고, 크기는 프레임 겉 크기(mm), h는 머리판 높이.
+ * 가로·깊이를 직접 고치면 f.bedSize를 지우고(main), 화면에는 크기가 같은 것(없으면 '직접 정한 크기')을 보인다(bedSizeOf).
+ */
+export const BED_SIZES = {
+  single: { label: '싱글', w: 1000, d: 2050, h: 900 },
+  ss: { label: '슈퍼싱글', w: 1150, d: 2050, h: 900 },
+  queen: { label: '퀸', w: 1550, d: 2100, h: 1000 },
+  king: { label: '킹', w: 1700, d: 2100, h: 1000 },
+};
+export function bedSizeOf(f) {
+  if (BED_SIZES[f?.bedSize]) return f.bedSize;
+  return Object.keys(BED_SIZES).find((k) => BED_SIZES[k].w === f?.w && BED_SIZES[k].d === f?.d) || 'custom';
+}
+/** 크기 이름으로 붙인 침대 이름('퀸 침대' · '무헤드 퀸 침대')이면 true — 크기를 바꿀 때 이름도 따라 바꾼다 */
+export const BED_NAME = new RegExp(`^(무헤드 )?(${Object.values(BED_SIZES).map((s) => s.label).join('|')}) 침대$`);
+
+/**
+ * 수납 침대(bed + f.storage, 속성 '서랍 구성'): 프레임을 frame(mm)으로 높이고, 머리판 아래 끝부터 발끝까지 세로(길이)를 반으로 나눠
+ * 머리 쪽 반 · 발 쪽 반마다 벙커형(깊고 큰 서랍 한 칸) 또는 서랍형(2단 서랍)을 고른다(f.storeParts = [머리 쪽, 발 쪽], 없으면 기본 벙커1 · 서랍1).
+ * 서랍은 한쪽 옆면에서 나온다 — 앞(발 쪽)에서 볼 때 오른쪽(+x), f.mirror면 왼쪽. pull은 다 뺐을 때 옆으로 나오는 길이(mm, 2D 예상 열림).
+ */
+export const BED_STORAGE = {
+  frame: 340, h: 560,
+  parts: {
+    bunker: { label: '벙커형 (깊고 큰 서랍 1칸)', short: '벙커', pull: 900 },
+    drawer: { label: '서랍형 (2단 서랍)', short: '서랍', pull: 450 },
+  },
+};
+const BED_STORE_DEFAULT = ['bunker', 'drawer'];
+export function bedStoreParts(f) {
+  return BED_STORE_DEFAULT.map((d, i) => (BED_STORAGE.parts[f?.storeParts?.[i]] ? f.storeParts[i] : d));
+}
+/** 수납 침대 서랍 칸 [{ kind, y0, y1, pull }] (로컬 mm — y는 머리 -d/2 → 발 +d/2) + 나오는 쪽 side(+1 오른쪽 · -1 왼쪽). 수납 침대가 아니면 null */
+export function bedStorage(f) {
+  if (f?.type !== 'bed' || !f.storage) return null;
+  const y0 = -f.d / 2 + (f.noHead ? 0 : BED_NOHEAD.head), mid = (y0 + f.d / 2) / 2;
+  const [a, b] = bedStoreParts(f);
+  const pull = (k) => Math.min(BED_STORAGE.parts[k].pull, Math.max(300, f.w - 100));
+  return {
+    side: f.mirror ? -1 : 1,
+    mods: [{ kind: a, y0, y1: mid, pull: pull(a) }, { kind: b, y0: mid, y1: f.d / 2, pull: pull(b) }],
+  };
+}
+
 /** 의자 등받이 없음(f.stool, 엉덩이만 앉는 스툴)을 켜고 끌 때 맞추는 크기(mm) — 높이가 곧 앉는 면 높이다 */
 export const STOOL = { w: 400, d: 400, h: 460 };
 
@@ -236,10 +305,8 @@ export const CATALOG = [
   { type: 'curtain_rod', name: '커튼 봉', icon: '🪝', w: 1500, d: 80, h: 2250, color: '#d9cfc0' },
   // 중문: 현관과 집 안 사이 문틀째 세우는 유리 미닫이. 기본은 원슬라이딩, 속성에서 2연동·3연동으로 바꾼다(MIDDLE_DOOR_STYLES). 높이는 천장까지
   { type: 'middle_door', name: '중문', icon: '🚪', w: 1200, d: MIDDLE_DOOR_STYLES.one.d, h: 2300, color: '#3b3f45' },
-  { type: 'bed', name: '싱글 침대', icon: '🛏️', w: 1000, d: 2050, h: 900, color: '#b89a7a' },
-  { type: 'bed', name: '슈퍼싱글 침대', icon: '🛏️', w: 1150, d: 2050, h: 900, color: '#b89a7a' },
-  { type: 'bed', name: '퀸 침대', icon: '🛏️', w: 1550, d: 2100, h: 1000, color: '#9c7b5b' },
-  { type: 'bed', name: '킹 침대', icon: '🛏️', w: 1700, d: 2100, h: 1000, color: '#9c7b5b' },
+  // 침대는 한 장 — 크기(싱글·슈퍼싱글·퀸·킹)는 놓은 뒤 속성에서 고른다(BED_SIZES)
+  { type: 'bed', name: '퀸 침대', icon: '🛏️', w: 1550, d: 2100, h: 1000, color: '#9c7b5b', bedSize: 'queen' },
   { type: 'sofa', name: '3인 소파', icon: '🛋️', seats: 3, w: sofaWidthFromSeats(3), d: 900, h: 850, color: '#8a9bb0' },
   { type: 'table', name: '4인 식탁', icon: '🍽️', people: 4, ...tableSizeFromPeople(4), h: 750, color: '#a7825c' },
   { type: 'desk', name: '책상', icon: '🖥️', w: 1200, d: 600, h: 740, color: '#d8c7b0' },

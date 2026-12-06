@@ -23,6 +23,9 @@ const MIDDLE_SEC = 0.9;    // 중문 가구가 옆으로 밀려 열리고 닫히
 const ROOM_DOOR_SEC = 1.0; // 방문이 열리고 닫히는 시간 s
 const ROOM_DOOR_NEAR = 1200;  // 문 틈에서 이만큼(mm) 가까이 오면 방문을 연다
 const ROOM_DOOR_FAR = 2000;   // 이만큼(mm) 멀어지면 닫는다 (그 사이에서는 그대로 — 문 앞에서 서성여도 덜컹이지 않게)
+const WARDROBE_SEC = 0.8;     // 붙박이장 문이 열리고 닫히는 시간 s
+const WARDROBE_NEAR = 1200;   // 붙박이장 앞면에서 이만큼(mm) 가까이 오면 문을 연다
+const WARDROBE_FAR = 1800;    // 이만큼 멀어지면 닫는다
 const PITCH_OUT = -0.04;   // 현관 밖에서 시선 (거의 정면 — 현관문이 보이게)
 const PITCH_WALK = -0.14;  // 집 안에서 걸을 때 시선 (약 8° 아래)
 const PITCH_LOOK = -0.24;  // 들른 곳에서 둘러볼 때 시선 (약 14° 아래 — 바닥에 놓인 가구가 화면 가운데쯤 오게)
@@ -490,6 +493,7 @@ export class Tour {
     this.updateDoorsGhost();
     this.updateMiddleDoors(dt);
     this.updateRoomDoors(dt);
+    this.updateWardrobeDoors(dt);
     this.applyCamera();
   }
 
@@ -513,6 +517,36 @@ export class Tour {
         const s = leaf.userData.slide;
         if (s) leaf.position.x = s.x + s.shift * e;
       }
+    }
+  }
+
+  /**
+   * 붙박이장(wardrobe, 문 있는 것 — 냉장고장 위 장 포함): 앞면에서 WARDROBE_NEAR 안(앞쪽, 장 폭 바깥은 그만큼 거리로)에 들어오면
+   * 여닫이 문짝(models3d — 경첩 축 그룹의 userData.swing)을 열고 WARDROBE_FAR보다 멀어지면 닫는다. 안(userData.inside — 선반·옷)은 열려 있을 때만 보인다.
+   * 열린 정도는 가구 3D 묶음의 userData.openK — 가구를 다시 그리면 닫힌 자리에서 다시 시작한다.
+   */
+  updateWardrobeDoors(dt) {
+    for (const f of state.furniture) {
+      if (f.type !== 'wardrobe' || f.noDoor || f.disabled) continue;
+      const obj = this.view.fmap.get(f.id)?.obj;
+      if (!obj) continue;
+      let u = obj.userData;
+      if (!u.leaves) {
+        u.leaves = []; u.insides = [];
+        obj.traverse((o) => { if (o.userData.swing !== undefined) u.leaves.push(o); if (o.userData.inside) u.insides.push(o); });
+      }
+      if (!u.leaves.length) continue;
+      const l = G.rotatePt(this.pos.x - f.x, this.pos.y - f.y, -f.rot * G.DEG);
+      const front = l.y - f.d / 2, side = Math.max(0, Math.abs(l.x) - f.w / 2);
+      const d = front < -50 ? Infinity : Math.hypot(Math.max(0, front), side);   // 장 뒤(벽 너머)에서는 열지 않는다
+      if (d < WARDROBE_NEAR) u.want = true;
+      else if (d > WARDROBE_FAR) u.want = false;
+      const k0 = u.openK || 0, k = Math.max(0, Math.min(1, k0 + (u.want ? dt : -dt) / WARDROBE_SEC));
+      if (k === k0) continue;
+      u.openK = k;
+      const e = ease(k);
+      for (const leaf of u.leaves) leaf.rotation.y = leaf.userData.swing * e;
+      for (const o of u.insides) o.visible = k > 0;
     }
   }
 

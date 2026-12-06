@@ -1,7 +1,7 @@
 // 샘플 가구의 3D 모양. 단위는 m, 원점은 바닥 사각형 가운데, 앞면은 +z.
 // 모양은 박스·원기둥 몇 개로 단순하게 만들고 크기(W·D·H)에 맞춰 늘린다.
 import * as THREE from 'three';
-import { BED_NOHEAD, lCounterDepth, lLegDepth, plantOf, WARDROBE_STYLES, wardrobeStyle, mixStyles, COUNTER_TOP, rodDrape, middleDoorPanels, MIDDLE_LEAF } from './catalog.js';
+import { BED_NOHEAD, BED_STORAGE, bedStorage, lCounterDepth, lLegDepth, plantOf, WARDROBE_STYLES, wardrobeStyle, mixStyles, COUNTER_TOP, rodDrape, middleDoorPanels, MIDDLE_LEAF, wardrobeLeaves, WARDROBE_LEAF } from './catalog.js';
 
 // 같은 지오메트리를 여러 메시가 scale만 바꿔 함께 쓴다 (disposeObject가 버리지 않는다)
 const geoCache = new Map();
@@ -138,12 +138,14 @@ const CLOTHES = ['#3d4a5c', '#c9b79c', '#7a8b99', '#e8e2d6', '#5b6e58', '#9c5a4a
  * 붙박이장/옷장. f.wstyle(catalog.WARDROBE_STYLES): 통 · 분리형(위 짧은 문 + 아래 긴 문) · 2단/3단 서랍형(아래 서랍 + 위 문) ·
  * 믹스장(칸마다 위 모양 가운데 하나, catalog.mixStyles) · 냉장고장(fridgeCabinet).
  * f.noDoor면 문 없이 옆판·칸막이·뒤판만 두고 안에 선반·옷걸이 봉·걸린 옷을 보인다(서랍은 그대로).
+ * 문 있는 장은 몸통(옆판·윗판·뒤판·칸막이) + 여닫이 문짝(catalog.wardrobeLeaves — 경첩 축 그룹, userData.swing = 다 열린 회전각)이고,
+ * 안(선반·옷)은 userData.inside 그룹에 넣어 숨겨 둔다 — 둘러보기에서 가까이 가면 tour.updateWardrobeDoors가 문을 열고 안을 보인다.
  * 냉장고장(fridge): 옆판 + 위 짧은 장(문 또는 문 없으면 선반 칸)만 있고, 아래는 바닥판·걸레받이·뒤판 없이 바닥까지 트여 있다.
  */
 function wardrobe(g, W, D, H, c, f = {}) {
   const style = wardrobeStyle(f);
   const body = mat(c, { roughness: 0.55 });
-  if (style === 'fridge') { fridgeCabinet(g, W, D, H, body, !!f.noDoor); return; }
+  if (style === 'fridge') { fridgeCabinet(g, W, D, H, body, f); return; }
   const k = { g, D, H, fz: D / 2, base: 0.07, t: 0.018, body, groove: GROOVE(), metal: METAL(), seed: 0 };
   k.dh = Math.min(0.22, (H - k.base) * 0.12);   // 서랍 한 단 높이
   // 칸: 믹스장은 칸마다 모양이 다르고, 나머지는 가로 전체가 한 칸
@@ -151,12 +153,7 @@ function wardrobe(g, W, D, H, c, f = {}) {
   const sw = W / parts.length, secs = parts.map((st, i) => ({ st, x0: -W / 2 + sw * i, x1: -W / 2 + sw * (i + 1) }));
   box(g, W * 0.995, k.base, 0.01, 0, k.base / 2, k.fz - 0.004, mat(shade(c, 0.75)));   // 걸레받이
 
-  if (!f.noDoor) {
-    box(g, W, H, D, 0, H / 2, 0, body);
-    for (let i = 1; i < secs.length; i++) box(g, 0.008, H - k.base, 0.004, secs[i].x0, k.base + (H - k.base) / 2, k.fz + 0.002, k.groove);   // 칸 경계
-    for (const s of secs) closedSection(k, s.x0, s.x1, s.st);
-    return;
-  }
+  if (!f.noDoor) { closedWardrobe(k, W, secs, f, c); return; }
   // 문 없는 오픈형: 옆판·윗판·바닥·뒤판 + 칸 경계마다 칸막이
   const { t, base, fz } = k;
   for (const s of [-1, 1]) box(g, t, H, D, s * (W / 2 - t / 2), H / 2, 0, body);
@@ -178,37 +175,74 @@ function wardrobeDrawers(k, x0, x1, nd, cols) {
   }
 }
 
-/** 문 달린 칸 하나 [x0, x1]: 문짝 홈·손잡이(분리형은 위아래), 서랍형은 아래 서랍 */
-function closedSection(k, x0, x1, st) {
-  const { g, H, base, dh, fz, groove, metal } = k, w = x1 - x0;
-  const nd = WARDROBE_STYLES[st].drawers || 0, drawTop = base + nd * dh;
-  const splitY = st === 'split' ? H - Math.min(0.6, H * 0.26) : null;
-  const n = Math.max(1, Math.round(w / 0.55)), dw = w / n;
-  for (let i = 1; i < n; i++) box(g, 0.006, H - drawTop, 0.004, x0 + dw * i, drawTop + (H - drawTop) / 2, fz + 0.002, groove);
-  if (splitY) box(g, w * 0.98, 0.006, 0.004, (x0 + x1) / 2, splitY, fz + 0.002, groove);
-  for (let i = 0; i < n; i++) {
-    const left = x0 + dw * i;
-    // 문 두 짝이 마주 보는 쪽에 손잡이를 단다
-    const hx = n === 1 || i % 2 === 0 ? left + dw - 0.04 : left + 0.04;
-    if (splitY) {
-      const hl = Math.min(0.4, (splitY - drawTop) * 0.25);
-      box(g, 0.018, hl, 0.025, hx, Math.min(1.05, (splitY + drawTop) / 2), fz + 0.015, metal);   // 아래 긴 문
-      box(g, 0.018, 0.14, 0.025, hx, splitY + 0.1, fz + 0.015, metal);                           // 위 짧은 문(아래쪽에)
-    } else {
-      const hl = Math.min(0.5, (H - drawTop) * 0.25);
-      box(g, 0.018, hl, 0.025, hx, Math.max(drawTop + hl / 2 + 0.08, Math.min(H * 0.5, drawTop + (H - drawTop) * 0.45)), fz + 0.015, metal);
+/**
+ * 문 달린 장: 문짝 뒤 몸통(옆판·윗판·바닥·뒤판·칸 사이 칸막이) + 칸마다 아래 서랍(서랍형) + 여닫이 문짝(분리형은 위아래 두 짝).
+ * 안은 오픈형과 같은 선반·옷걸이 봉·걸린 옷(openSection)이고 처음에는 숨겨 둔다(userData.inside).
+ */
+function closedWardrobe(k, W, secs, f, c) {
+  const { g, D, H, base, t, body, fz } = k, LT = WARDROBE_LEAF.t / 1000;
+  const cd = D - LT, cz = -LT / 2;   // 몸통 깊이·가운데 (앞은 문짝이 덮는다)
+  for (const s of [-1, 1]) box(g, t, H, cd, s * (W / 2 - t / 2), H / 2, cz, body);
+  box(g, W - 2 * t, t, cd, 0, H - t / 2, cz, body);
+  box(g, W - 2 * t, base, cd, 0, base / 2, cz, mat(shade(c, 0.75)));
+  box(g, W - 2 * t, H - base, 0.008, 0, base + (H - base) / 2, -fz + 0.004, mat(shade(c, 0.9), { roughness: 0.6 }));
+  for (let i = 1; i < secs.length; i++) box(g, t, H - base - t, cd, secs[i].x0, base + (H - base - t) / 2, cz, body);
+  const inside = new THREE.Group();
+  inside.position.z = cz;
+  inside.visible = false;
+  inside.userData.inside = true;
+  g.add(inside);
+  const ki = { ...k, g: inside, D: cd, fz: cd / 2, cloth: CLOTHES.map((x) => mat(x, { roughness: 0.9 })) };
+  const leaves = wardrobeLeaves({ ...f, w: W * 1000 });
+  secs.forEach((s, i) => {
+    openSection(ki, s.x0, s.x1, s.st, true);
+    const nd = WARDROBE_STYLES[s.st].drawers || 0, drawTop = base + nd * k.dh;
+    const mine = leaves.filter((l) => l.sec === i);
+    if (nd) {   // 서랍은 몸통 앞까지 꽉 찬 덩어리 + 앞면 홈·손잡이
+      box(g, s.x1 - s.x0, nd * k.dh, D, (s.x0 + s.x1) / 2, base + (nd * k.dh) / 2, 0, body);
+      wardrobeDrawers(k, s.x0, s.x1, nd, mine.length >= 2 ? Math.floor(mine.length / 2) : 1);
     }
-  }
-  if (nd) wardrobeDrawers(k, x0, x1, nd, n >= 2 ? Math.floor(n / 2) : 1);
+    const splitY = s.st === 'split' ? H - Math.min(0.6, H * 0.26) : null;
+    for (const l of mine) {
+      const x0 = l.x0 / 1000, x1 = l.x1 / 1000, hinge = l.hinge / 1000;
+      if (splitY) {
+        const hl = Math.min(0.4, (splitY - drawTop) * 0.25);
+        wardrobeLeaf(k, x0, x1, hinge, drawTop, splitY, Math.min(1.05, (splitY + drawTop) / 2), hl, W);   // 아래 긴 문
+        wardrobeLeaf(k, x0, x1, hinge, splitY, H, splitY + 0.1, 0.14, W, true);                           // 위 짧은 문(손잡이는 아래쪽)
+      } else {
+        const hl = Math.min(0.5, (H - drawTop) * 0.25);
+        wardrobeLeaf(k, x0, x1, hinge, drawTop, H, Math.max(drawTop + hl / 2 + 0.08, Math.min(H * 0.5, drawTop + (H - drawTop) * 0.45)), hl, W);
+      }
+    }
+  });
 }
 
-/** 문 없는 칸 하나 [x0, x1]: 아래 서랍, 맨 위 선반 + 갠 옷, 옷걸이 봉(분리형은 위아래 두 줄) + 걸린 옷. 900mm마다 칸막이 */
-function openSection(k, x0, x1, st) {
+/**
+ * 여닫이 문짝 한 장 — 경첩 축(앞면 hinge 끝)에 놓인 그룹. 닫힌 자리에서 [x0, x1] × [y0, y1]을 덮고, 손잡이는 경첩 반대 끝(높이 hy, 길이 hl).
+ * userData.swing: 다 열린 회전각(앞 +z 쪽으로 WARDROBE_LEAF.open°). 장 양 끝이 아닌 세로 변과 위 짧은 문 아래 변에 홈 선을 붙인다.
+ */
+function wardrobeLeaf(k, x0, x1, hinge, y0, y1, hy, hl, W, upper = false) {
+  const { g, fz, body, groove, metal } = k, LT = WARDROBE_LEAF.t / 1000, w = x1 - x0, h = y1 - y0, yc = (y0 + y1) / 2;
+  const dir = hinge === x0 ? 1 : -1, open = (WARDROBE_LEAF.open * Math.PI) / 180;
+  const p = new THREE.Group();
+  p.position.set(hinge, 0, fz);
+  p.userData.swing = dir > 0 ? -open : open;   // +x로 뻗은 짝은 -각, -x로 뻗은 짝은 +각이 앞으로 열린다
+  box(p, w - 0.003, h - 0.003, LT, (dir * w) / 2, yc, -LT / 2, body);
+  for (const [ex, inward] of [[x0, 1], [x1, -1]]) {
+    if (Math.abs(Math.abs(ex) - W / 2) > 0.002) box(p, 0.004, h, 0.002, ex - hinge + inward * 0.002, yc, 0.001, groove);
+  }
+  if (upper) box(p, w, 0.006, 0.002, (dir * w) / 2, y0, 0.001, groove);
+  box(p, 0.018, hl, 0.025, dir * (w - 0.04), hy, 0.015, metal);
+  g.add(p);
+}
+
+/** 문 없는 칸 하나 [x0, x1] (문 있는 장의 숨긴 안도 — skipDrawers면 서랍은 밖에서 그린다): 아래 서랍, 맨 위 선반 + 갠 옷, 옷걸이 봉(분리형은 위아래 두 줄) + 걸린 옷. 900mm마다 칸막이 */
+function openSection(k, x0, x1, st, skipDrawers = false) {
   const { g, D, H, base, dh, t, body, cloth } = k;
   const nd = WARDROBE_STYLES[st].drawers || 0, drawTop = base + nd * dh;
   const cols = Math.max(1, Math.round((x1 - x0) / 0.9)), cw = (x1 - x0) / cols, cx = (x0 + x1) / 2, iw = x1 - x0 - t;
   for (let i = 1; i < cols; i++) box(g, t, H - base - t, D * 0.98, x0 + cw * i, base + (H - base - t) / 2, 0, body);
-  if (nd) { box(g, iw, nd * dh, D, cx, base + nd * dh / 2, 0, body); wardrobeDrawers(k, x0 + t / 2, x1 - t / 2, nd, cols); }
+  if (nd && !skipDrawers) { box(g, iw, nd * dh, D, cx, base + nd * dh / 2, 0, body); wardrobeDrawers(k, x0 + t / 2, x1 - t / 2, nd, cols); }
   const topY = H - Math.min(0.32, H * 0.15), midY = (drawTop + topY) / 2;
   const rods = st === 'split'
     ? [{ y: topY - 0.06, bottom: midY + 0.03 }, { y: midY - 0.03, bottom: drawTop + 0.08 }]
@@ -237,22 +271,19 @@ function openSection(k, x0, x1, st) {
   }
 }
 
-/** 냉장고장: 양 옆판 + 위 장(높이 300~600mm, 냉장고 자리 1.89m를 남긴다 — A1-real 실측). 아래는 바닥까지 비운다 */
-function fridgeCabinet(g, W, D, H, body, open) {
+/** 냉장고장: 양 옆판 + 위 장(높이 300~600mm, 냉장고 자리 1.89m를 남긴다 — A1-real 실측). 아래는 바닥까지 비운다.
+ *  문 있는 위 장은 옆판 사이 여닫이 문짝(wardrobeLeaf — 둘러보기에서 가까이 가면 열린다) */
+function fridgeCabinet(g, W, D, H, body, f) {
   const t = 0.018, fz = D / 2, top = Math.max(0.3, Math.min(0.6, H - 1.89)), y0 = H - top;
   for (const s of [-1, 1]) box(g, t, H, D, s * (W / 2 - t / 2), H / 2, 0, body);
-  if (open) {   // 문 없는 위 칸: 윗판·밑판·뒤판만
-    box(g, W - 2 * t, t, D, 0, H - t / 2, 0, body);
-    box(g, W - 2 * t, t, D, 0, y0 + t / 2, 0, body);
-    box(g, W - 2 * t, top, 0.008, 0, y0 + top / 2, -fz + 0.004, mat(body.color.clone().multiplyScalar(0.9)));
-    return;
-  }
-  box(g, W - 2 * t, top, D, 0, y0 + top / 2, 0, body);
-  const n = Math.max(1, Math.round((W - 2 * t) / 0.55)), dw = (W - 2 * t) / n, groove = GROOVE(), metal = METAL();
-  for (let i = 1; i < n; i++) box(g, 0.006, top, 0.004, -W / 2 + t + dw * i, y0 + top / 2, fz + 0.002, groove);
-  for (let i = 0; i < n; i++) {
-    const left = -W / 2 + t + dw * i, hx = n === 1 || i % 2 === 0 ? left + dw - 0.04 : left + 0.04;
-    box(g, 0.018, Math.min(0.14, top * 0.4), 0.025, hx, y0 + 0.1, fz + 0.015, metal);   // 문 아래쪽 손잡이
+  const LT = f.noDoor ? 0 : WARDROBE_LEAF.t / 1000, cd = D - LT, cz = -LT / 2;   // 문이 있으면 문짝 뒤로 물린다
+  box(g, W - 2 * t, t, cd, 0, H - t / 2, cz, body);
+  box(g, W - 2 * t, t, cd, 0, y0 + t / 2, cz, body);
+  box(g, W - 2 * t, top, 0.008, 0, y0 + top / 2, -fz + 0.004, mat(body.color.clone().multiplyScalar(0.9)));
+  if (f.noDoor) return;
+  const k = { g, fz, body, groove: GROOVE(), metal: METAL() };
+  for (const l of wardrobeLeaves({ ...f, w: W * 1000 })) {
+    wardrobeLeaf(k, l.x0 / 1000, l.x1 / 1000, l.hinge / 1000, y0, H, y0 + 0.1, Math.min(0.14, top * 0.4), W);   // 손잡이는 문 아래쪽
   }
 }
 
@@ -712,16 +743,23 @@ function aircon(g, W, D, H, c) {
   box(g, W * 0.3, 0.05, 0.01, 0, H * 0.62, D / 2 + 0.005, mat('#3b8fd9', { emissive: '#1b5fa0', emissiveIntensity: 0.6 }));
 }
 
-/** 침대: 프레임 + 매트리스 + 머리판(H까지) + 베개·이불. f.noHead(무헤드)면 머리판 없이 매트리스가 프레임 뒤 끝까지 온다 */
+/**
+ * 침대: 프레임 + 매트리스 + 머리판(H까지) + 베개·이불. f.noHead(무헤드)면 머리판 없이 매트리스가 프레임 뒤 끝까지 온다.
+ * f.noMattress면 매트리스·베개·이불 없이 프레임만. f.storage(수납 침대)면 프레임을 BED_STORAGE.frame으로 높이고
+ * 한쪽 옆면(catalog.bedStorage)에 머리 쪽 반 · 발 쪽 반 서랍 앞판(벙커형 큰 한 칸 · 서랍형 2단)을 단다.
+ */
 function bed(g, W, D, H, c, f = {}) {
-  const frameH = 0.26, mattH = 0.22, wood = mat(c), head = f.noHead ? 0 : BED_NOHEAD.head / 1000;
+  const st = bedStorage({ ...f, type: 'bed', w: W * 1000, d: D * 1000 });
+  const frameH = st ? BED_STORAGE.frame / 1000 : 0.26, mattH = 0.22, wood = mat(c), head = f.noHead ? 0 : BED_NOHEAD.head / 1000;
   box(g, W, frameH, D, 0, frameH / 2, 0, wood);
   const mattTop = frameH + mattH, back = -D / 2 + head;   // 매트리스·베개가 시작하는 뒤 끝
-  box(g, W - 0.05, mattH, D - head - 0.05, 0, frameH + mattH / 2, (back + D / 2) / 2, mat('#f3f2ee', { roughness: 0.95 }));
   if (head) {
     const headH = Math.max(H, mattTop + 0.1);
     box(g, W, headH, head, 0, headH / 2, -D / 2 + head / 2, wood);
   }
+  if (st) bedDrawers(g, W, frameH, st, c);
+  if (f.noMattress) return;
+  box(g, W - 0.05, mattH, D - head - 0.05, 0, frameH + mattH / 2, (back + D / 2) / 2, mat('#f3f2ee', { roughness: 0.95 }));
   const pillows = W >= 1.3 ? 2 : 1, pw = (W - 0.2) / pillows - 0.06;
   for (let i = 0; i < pillows; i++) {
     const x = -W / 2 + 0.1 + (pw + 0.06) * i + pw / 2 + 0.03;
@@ -729,6 +767,22 @@ function bed(g, W, D, H, c, f = {}) {
   }
   const blanket = D * 0.62;
   box(g, W - 0.02, 0.05, blanket, 0, mattTop + 0.02, D / 2 - blanket / 2 - 0.02, mat('#9db7d6', { roughness: 1 }));
+}
+
+/** 수납 침대 옆면 서랍 앞판: 칸마다 어두운 홈 판 위에 앞판(4mm 틈) + 가로 손잡이. 벙커형은 큰 한 칸, 서랍형은 2단 */
+function bedDrawers(g, W, frameH, st, c) {
+  const x = st.side * (W / 2), front = mat(shade(c, 1.07)), groove = GROOVE(), metal = METAL(), gap = 0.004, bot = 0.03, top = 0.015;
+  for (const m of st.mods) {
+    const z0 = m.y0 / 1000, z1 = m.y1 / 1000, len = z1 - z0, zc = (z0 + z1) / 2, h = frameH - bot - top;
+    box(g, 0.002, h, len - 0.02, x + st.side * 0.001, bot + h / 2, zc, groove);
+    const rows = m.kind === 'drawer' ? 2 : 1, rh = h / rows;
+    for (let r = 0; r < rows; r++) {
+      const yc = bot + rh * (r + 0.5);
+      box(g, 0.016, rh - gap, len - 0.02 - gap, x + st.side * 0.005, yc, zc, front);
+      // 손잡이: 앞판 위쪽 가운데 가로 막대 (벙커형은 길게)
+      box(g, 0.014, 0.014, Math.min(len * (rows === 1 ? 0.5 : 0.3), 0.45), x + st.side * 0.016, yc + rh * 0.28, zc, metal);
+    }
+  }
 }
 
 function sofa(g, W, D, H, c, f) {
